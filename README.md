@@ -1,0 +1,187 @@
+# Application Architecture
+
+<p align="center">
+<img src="./assets/1.png" width="900">
+</p>
+
+---
+
+# Landing Page
+
+<p align="center">
+<img src="./assets/2.png" width="900">
+</p>
+
+---
+
+# AI Content Generation
+
+<p align="center">
+<img src="./assets/3.png" width="900">
+</p>
+
+---
+
+# Generated Content
+
+<p align="center">
+<img src="./assets/4.png" width="900">
+</p>
+
+---
+
+# Rich Text Editor
+
+<p align="center">
+<img src="./assets/5.png" width="900">
+</p>
+
+---
+
+# Text Formatting
+
+<table align="center">
+<tr>
+<td align="center">
+<img src="./assets/6.png" width="450"><br>
+Bold Formatting
+</td>
+
+<td align="center">
+<img src="./assets/7.png" width="450"><br>
+Font Selection
+</td>
+</tr>
+</table>
+
+---
+
+# Content Workspace
+
+<p align="center">
+<img src="./assets/8.png" width="900">
+</p>
+
+---
+
+# Content History
+
+<p align="center">
+<img src="./assets/9.png" width="900">
+</p>
+
+---
+
+# Generated Content Preview
+
+<p align="center">
+<img src="./assets/10.png" width="900">
+</p>
+
+---
+
+# Session Management
+
+<p align="center">
+<img src="./assets/11.png" width="900">
+</p>
+
+---
+
+# Social Media Post Example
+
+<p align="center">
+<img src="./assets/12.png" width="700">
+</p>
+
+---
+
+# Dashboard
+
+<p align="center">
+<img src="./assets/13.png" width="900">
+</p>
+
+---
+
+# Rename Session
+
+<p align="center">
+<img src="./assets/14.png" width="900">
+</p>
+
+---
+
+# Updated Session
+
+<p align="center">
+<img src="./assets/15.png" width="900">
+</p>
+
+---
+
+# Loading Screen
+
+<p align="center">
+<img src="./assets/16.png" width="900">
+</p>
+
+---
+
+# Light Theme
+
+<p align="center">
+<img src="./assets/17.png" width="900">
+</p>
+
+---
+
+# Theme Comparison
+
+<table align="center">
+<tr>
+
+<td align="center">
+<img src="./assets/29.png" width="450"><br>
+Dark Theme
+</td>
+
+<td align="center">
+<img src="./assets/30.png" width="450"><br>
+Light Theme
+</td>
+
+</tr>
+</table>
+
+---
+
+# LinkedIn Post Generator
+
+<p align="center">
+<img src="./assets/37.png" width="900">
+</p>
+
+---
+
+# Email Draft Generator
+
+<p align="center">
+<img src="./assets/38.png" width="900">
+</p>
+
+---
+
+# Blog Introduction Generator
+
+<p align="center">
+<img src="./assets/49.png" width="900">
+</p>
+
+---
+
+# General Content Generator
+
+<p align="center">
+<img src="./assets/51.png" width="900">
+</p>
