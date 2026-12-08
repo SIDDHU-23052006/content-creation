@@ -4,6 +4,12 @@ Info Creator is a React writing workspace for drafting, editing, and exporting A
 
 [Open the live app](https://content-creation-lac.vercel.app/)
 
+## 20-second walkthrough
+
+[![Watch the 20-second Info Creator walkthrough](https://portfolio-peach-six-0834l81qqj.vercel.app/assets/info-creator-demo-preview.webp)](https://portfolio-peach-six-0834l81qqj.vercel.app/#info-creator-demo)
+
+[Watch the walkthrough](https://portfolio-peach-six-0834l81qqj.vercel.app/#info-creator-demo) for a live draft, A/B testing, the document editor, and the dashboard.
+
 ## Quick start
 
 Use Node.js 22 or later and run:
