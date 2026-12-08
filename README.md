@@ -1,4 +1,23 @@
-# Application Architecture
+# Info Creator
+
+Info Creator is a React writing workspace for drafting, editing, and exporting AI-assisted content. It includes prompt settings, a rich-text editor, and readability analysis.
+
+[Open the live app](https://content-creation-lac.vercel.app/)
+
+## Quick start
+
+Use Node.js 22 or later and run:
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite. To run the optional Flask analysis and data routes locally, install `requirements.txt` in a Python virtual environment and run `flask --app app run --port 5000` from the repo root. The Vite dev server forwards `/api` to that port. Generation requires a configured model provider; do not put private keys in Vite client variables or deploy them in the browser bundle.
+
+## Screenshots and architecture
+
+### Application Architecture
 
 <p align="center">
 <img src="./assets/1.png" width="900">
@@ -6,7 +25,7 @@
 
 ---
 
-# Landing Page
+### Landing Page
 
 <p align="center">
 <img src="./assets/2.png" width="900">
@@ -14,7 +33,7 @@
 
 ---
 
-# AI Content Generation
+### AI Content Generation
 
 <p align="center">
 <img src="./assets/3.png" width="900">
@@ -22,7 +41,7 @@
 
 ---
 
-# Generated Content
+### Generated Content
 
 <p align="center">
 <img src="./assets/4.png" width="900">
@@ -30,7 +49,7 @@
 
 ---
 
-# Rich Text Editor
+### Rich Text Editor
 
 <p align="center">
 <img src="./assets/5.png" width="900">
@@ -38,7 +57,7 @@
 
 ---
 
-# Text Formatting
+### Text Formatting
 
 <table align="center">
 <tr>
@@ -56,7 +75,7 @@ Font Selection
 
 ---
 
-# Content Workspace
+### Content Workspace
 
 <p align="center">
 <img src="./assets/8.png" width="900">
@@ -64,7 +83,7 @@ Font Selection
 
 ---
 
-# Content History
+### Content History
 
 <p align="center">
 <img src="./assets/9.png" width="900">
@@ -72,7 +91,7 @@ Font Selection
 
 ---
 
-# Generated Content Preview
+### Generated Content Preview
 
 <p align="center">
 <img src="./assets/10.png" width="900">
@@ -80,7 +99,7 @@ Font Selection
 
 ---
 
-# Session Management
+### Session Management
 
 <p align="center">
 <img src="./assets/11.png" width="900">
@@ -88,7 +107,7 @@ Font Selection
 
 ---
 
-# Social Media Post Example
+### Social Media Post Example
 
 <p align="center">
 <img src="./assets/12.png" width="700">
@@ -96,7 +115,7 @@ Font Selection
 
 ---
 
-# Dashboard
+### Dashboard
 
 <p align="center">
 <img src="./assets/13.png" width="900">
@@ -104,7 +123,7 @@ Font Selection
 
 ---
 
-# Rename Session
+### Rename Session
 
 <p align="center">
 <img src="./assets/14.png" width="900">
@@ -112,7 +131,7 @@ Font Selection
 
 ---
 
-# Updated Session
+### Updated Session
 
 <p align="center">
 <img src="./assets/15.png" width="900">
@@ -120,7 +139,7 @@ Font Selection
 
 ---
 
-# Loading Screen
+### Loading Screen
 
 <p align="center">
 <img src="./assets/16.png" width="900">
@@ -128,7 +147,7 @@ Font Selection
 
 ---
 
-# Light Theme
+### Light Theme
 
 <p align="center">
 <img src="./assets/17.png" width="900">
@@ -136,7 +155,7 @@ Font Selection
 
 ---
 
-# Theme Comparison
+### Theme Comparison
 
 <table align="center">
 <tr>
@@ -156,7 +175,7 @@ Light Theme
 
 ---
 
-# LinkedIn Post Generator
+### LinkedIn Post Generator
 
 <p align="center">
 <img src="./assets/37.png" width="900">
@@ -164,7 +183,7 @@ Light Theme
 
 ---
 
-# Email Draft Generator
+### Email Draft Generator
 
 <p align="center">
 <img src="./assets/38.png" width="900">
@@ -172,7 +191,7 @@ Light Theme
 
 ---
 
-# Blog Introduction Generator
+### Blog Introduction Generator
 
 <p align="center">
 <img src="./assets/49.png" width="900">
@@ -180,7 +199,7 @@ Light Theme
 
 ---
 
-# General Content Generator
+### General Content Generator
 
 <p align="center">
 <img src="./assets/51.png" width="900">
