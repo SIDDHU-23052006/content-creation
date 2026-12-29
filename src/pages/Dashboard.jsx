@@ -7,227 +7,56 @@ import {
   Lightbulb,
   Download ,
 } from "lucide-react";
-import { analyzeContent } from "../services/analysisService";
+import { dashboardMetrics, sampleHistory } from "../utils/dashboardMetrics";
 import UsageStats from "../components/analytics/UsageStats";
 import { getHistory } from "../utils/historyStorage";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getChatPrimaryType } from "../utils/historyStorage";
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [pulse, setPulse] = useState(false);
-  const [quality, setQuality] = useState(null);
-  const [loadingQuality, setLoadingQuality] = useState(false);
-  const history = getHistory();
-  
-  const latestContent = (() => {
-  if (!history.length) return "";
+  const [history, setHistory] = useState(() => {
+    const stored = getHistory();
+    return Array.isArray(stored) ? stored : [];
+  });
+  const [showSample, setShowSample] = useState(false);
 
-  const latestChat = [...history]
-  .reverse()
-  .find(chat =>
-    chat.messages?.some(m => m.role === "assistant" && m.content?.trim())
-  );
-
-  if (!latestChat?.messages) return "";
-
-  const lastAssistant = [...latestChat.messages]
-    .reverse()
-    .find((m) => m.role === "assistant");
-
-  return lastAssistant?.content || "";
-})();
-  
-useEffect(() => {
-  if (!latestContent) return;
-  setPulse(true);
-  setLoadingQuality(true);
-
-  analyzeContent(latestContent)
-    .then((res) => {
-const rawSuggestions =
-  res.suggestions ||
-  res.metrics?.suggestions ||
-  res.metrics?.improvements ||
-  [];
-
-const normalizedSuggestions = Array.isArray(rawSuggestions)
-  ? rawSuggestions
-  : typeof rawSuggestions === "string"
-  ? rawSuggestions.split(".").filter(Boolean)
-  : [];
-
-const safeSuggestions = normalizedSuggestions
-  .map((s) => {
-    if (typeof s === "string") return s;
-    if (typeof s === "object" && s !== null) {
-      return s.text || s.suggestion || "";
-    }
-    return "";
-  })
-  .filter(Boolean);
-
-const enrichedSuggestions =
-  safeSuggestions.length > 0
-    ? safeSuggestions.map((text) => {
-        const lower = text.toLowerCase();
-        let severity = "Low";
-
-        if (lower.includes("clarity") || lower.includes("structure")) {
-          severity = "High";
-        } else if (lower.includes("engage") || lower.includes("hook")) {
-          severity = "Medium";
-        }
-
-        return {
-          text,
-          severity,
-          reason:
-            severity === "High"
-              ? "This issue strongly impacts readability and comprehension."
-              : severity === "Medium"
-              ? "This can improve engagement and reader retention."
-              : "This is a minor enhancement for polish.",
-        };
-      })
-    : [
-        {
-          text: "Improve clarity by shortening long sentences",
-          severity: "High",
-          reason: "Long sentences reduce readability and clarity.",
-        },
-        {
-          text: "Add a stronger opening hook to engage readers",
-          severity: "Medium",
-          reason: "A strong opening improves reader engagement.",
-        },
-        {
-          text: "Use subheadings or bullet points for better readability",
-          severity: "Low",
-          reason: "Formatting helps users scan content easily.",
-        },
-      ];
-
-setQuality({
-  readability: Math.max(res.metrics?.readability || 0, 1),
-  sentiment: res.metrics?.sentiment?.label || "Neutral",
-  sentiment_score: Math.abs(res.metrics?.sentiment?.score || 0.3),
-  keywords: res.metrics?.keywords || [],
-  engagement: res.metrics?.engagement || 0,
-  suggestions: enrichedSuggestions,
-});
-
-
-
-    })
-    .catch(console.error)
-    .finally(() => {
-  setLoadingQuality(false);
-  setTimeout(() => setPulse(false), 1200);
-});
-
-}, [latestContent]);
-
-
-  const today = new Date().toDateString();
-
-  /* ---------------- AGGREGATIONS ---------------- */
-
-  // Total generations
-  const totalGenerations = history.length;
-
-  // Content type count
-  const contentStats = history.reduce((acc, chat) => {
-  const type = getChatPrimaryType(chat);
-  acc[type] = (acc[type] || 0) + 1;
-  return acc;
-}, {});
-
-  // Most used content type
-  const mostUsedType =
-    Object.entries(contentStats).sort((a, b) => b[1] - a[1])[0]?.[0] || "—";
-
-  // Words generated today
-  const wordsToday = history.reduce((total, chat) => {
-    if (new Date(chat.createdAt).toDateString() === today) {
-      const words =
-        chat.messages?.reduce(
-          (sum, m) => sum + (m.content?.split(/\s+/).length || 0),
-          0
-        ) || 0;
-      return total + words;
-    }
-    return total;
-  }, 0);
-
-
-  /* ---------------- PIE CHART DATA ---------------- */
-
-  const pieData = Object.entries(contentStats);
-  const totalForPie = pieData.reduce((s, [, v]) => s + v, 0);
-
-  let cumulative = 0;
-  const pieSlices = pieData.map(([type, count], i) => {
-    const value = (count / totalForPie) * 100;
-    const start = cumulative;
-    cumulative += value;
-
-    const colors = [
-      "#7c3aed",
-      "#22c55e",
-      "#0ea5e9",
-      "#f97316",
-      "#ec4899",
-    ];
-
-    return {
-      type,
-      value,
-      start,
-      color: colors[i % colors.length],
+  useEffect(() => {
+    const refresh = () => {
+      const stored = getHistory();
+      setHistory(Array.isArray(stored) ? stored : []);
     };
+    window.addEventListener("storage", refresh);
+    window.addEventListener("database-sync-complete", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("database-sync-complete", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+
+  const actual = useMemo(() => dashboardMetrics(history), [history]);
+  const isSample = !actual.total && showSample;
+  const sample = useMemo(() => sampleHistory(), []);
+  const displayedHistory = isSample ? sample : history;
+  const metrics = useMemo(() => dashboardMetrics(displayedHistory), [displayedHistory]);
+  const { total: totalGenerations, topFormat: mostUsedType, wordsToday, productivity, quality, trend } = metrics;
+  const points = trend.map((point, i) => {
+    const max = Math.max(...trend.map(p => p.words), 1);
+    return { ...point, x: trend.length === 1 ? 350 : 12 + i * 676 / (trend.length - 1), y: 84 - (point.words / max) * 65 };
   });
 
-  const yesterdayWords = history.reduce((total, chat) => {
-  const d = new Date(chat.createdAt);
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-
-  if (d.toDateString() === yesterday.toDateString()) {
-    return (
-      total +
-      (chat.messages?.reduce(
-        (s, m) => s + (m.content?.split(/\s+/).length || 0),
-        0
-      ) || 0)
-    );
-  }
-  return total;
-}, 0);
-
-const productivityUp = wordsToday > yesterdayWords;
-const handleDownloadAnalysis = () => {
-  if (!quality) return;
-
-  const data = {
-    readability: quality.readability,
-    sentiment: quality.sentiment,
-    engagement: quality.engagement,
-    keywords: quality.keywords,
-    suggestions: quality.suggestions,
+  const handleDownloadAnalysis = () => {
+    if (!quality) return;
+    const data = { sample: isSample, method: "Local heuristic analysis; engagement is an estimate", ...quality };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = isSample ? "sample-content-analysis-report.json" : "content-analysis-report.json";
+    a.click();
+    URL.revokeObjectURL(url);
   };
-
-  const blob = new Blob([JSON.stringify(data, null, 2)], {
-    type: "application/json",
-  });
-
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "content-analysis-report.json";
-  a.click();
-  URL.revokeObjectURL(url);
-};
 
   return (
     <div
@@ -243,18 +72,11 @@ const handleDownloadAnalysis = () => {
   <div>
     <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
     <p className="text-sm opacity-70 mt-1">
-      AI-powered insights from your content generation
+      Insights from your generated content
     </p>
   </div>
 
   <div className="flex flex-wrap items-center gap-2 md:gap-4 w-full md:w-auto">
-    {pulse && (
-      <span className="flex items-center gap-2 text-xs px-3 py-1 rounded-full
-      bg-green-500/10 text-green-600 border border-green-500/20">
-        <span className="w-2 h-2 bg-green-500 rounded-full animate-ping" />
-        Live analytics
-      </span>
-    )}
 
     <button
       onClick={() => navigate("/home")}
@@ -268,13 +90,20 @@ const handleDownloadAnalysis = () => {
 </div>
 
 
+        {!actual.total && (
+          <div className="rounded-2xl border border-purple-500/20 bg-purple-500/10 p-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
+            <div>
+              <p className="font-semibold text-sm">{isSample ? "Sample analytics preview" : "No generated content in this browser yet"}</p>
+              <p className="text-xs opacity-70 mt-1">{isSample ? "Illustrative data only. Your real history is unchanged." : "The dashboard uses content saved in this browser. Preview the graphs with sample data while your history is empty."}</p>
+            </div>
+            <button onClick={() => setShowSample(v => !v)} className="shrink-0 text-sm rounded-lg bg-purple-600 text-white px-4 py-2 hover:bg-purple-700">
+              {isSample ? "Show my analytics" : "Preview sample analytics"}
+            </button>
+          </div>
+        )}
         {/* TOP GRID */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className={`transition-all duration-500 ${
-  pulse ? "ring-2 ring-green-400/40" : ""
-}`}>
-  <UsageStats history={history} />
-</div>
+          <UsageStats metrics={metrics} />
 
 
           {/* INSIGHTS */}
@@ -298,21 +127,12 @@ const handleDownloadAnalysis = () => {
 
 <div>
   <p className="text-xs opacity-60">Productivity</p>
-  <p
-    className={`text-xl font-semibold ${
-      productivityUp ? "text-green-600" : "text-red-500"
-    }`}
-  >
-    {productivityUp ? (
-  <span className="flex items-center gap-1 text-green-500">
-    <TrendingUp size={16} /> Up
-  </span>
-) : (
-  <span className="flex items-center gap-1 text-red-500">
-    <TrendingDown size={16} /> Down
-  </span>
-)}
-
+  <p className="text-xl font-semibold">
+    {productivity === "Up" ? (
+      <span className="flex items-center gap-1 text-green-500"><TrendingUp size={16} /> Up</span>
+    ) : productivity === "Down" ? (
+      <span className="flex items-center gap-1 text-red-500"><TrendingDown size={16} /> Down</span>
+    ) : <span className="opacity-60">Steady</span>}
   </p>
 </div>
 </div>
@@ -339,19 +159,21 @@ const handleDownloadAnalysis = () => {
 </div>
 
 
-{loadingQuality && (
-  <div className="text-center text-sm opacity-60 animate-pulse">
-    Analyzing latest content quality…
+<p className="text-xs text-center opacity-60">
+  {isSample ? "Sample content · local heuristic estimates" : "Analysis of your most recent generated content · local heuristic estimates"}
+</p>
+{!quality && (
+  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+    {["Readability","Engagement & Sentiment","Keyword Density","Suggestions"].map((label) => (
+      <div key={label} className="bg-white/80 dark:bg-black/60 border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl min-h-40">
+        <h2 className="text-purple-500 font-semibold mb-4">{label}</h2>
+        {label === "Readability" ? <div className="mx-auto h-20 w-20 border-8 border-gray-400/20 rounded-full flex items-center justify-center opacity-70">—</div> :
+          <div className="space-y-3"><div className="w-4/5 h-3 rounded-full bg-gray-400/20"/><div className="w-3/5 h-3 rounded-full bg-gray-400/20"/></div>}
+        <p className="text-xs opacity-60 mt-3 text-center">Waiting for generated content</p>
+      </div>
+    ))}
   </div>
 )}
-
-{!loadingQuality && quality && (
-  <p className="text-xs text-center opacity-50">
-    Analysis based on your most recent generated content
-  </p>
-)}
-
-
 
 {/* ================= ANALYTICS ================= */}
 {quality && (
@@ -420,7 +242,7 @@ const handleDownloadAnalysis = () => {
         <div className="text-3xl font-bold text-purple-600">
           {quality.engagement}%
         </div>
-        <p className="text-xs opacity-60">Engagement Potential</p>
+        <p className="text-xs opacity-60">Estimated engagement potential</p>
       </div>
     </div>
 
@@ -430,6 +252,7 @@ const handleDownloadAnalysis = () => {
         Keyword Density
       </h2>
 
+      {quality.keywords.length === 0 && <p className="text-sm opacity-60">No meaningful keywords found.</p>}
       {quality.keywords.map((k) => (
         <div key={k.keyword} className="mb-3">
           <div className="flex justify-between text-xs mb-1">
@@ -511,46 +334,16 @@ const handleDownloadAnalysis = () => {
 <div className="mt-8 bg-white/80 dark:bg-black/60 rounded-2xl p-6 border border-black/10 dark:border-white/10 shadow-xl">
   <p className="text-sm font-semibold mb-4">Recent Generation Trend</p>
 
-  <svg width="100%" height="90">
-    {/* baseline */}
-    <line x1="0" y1="70" x2="100%" y2="70" stroke="#e5e7eb" strokeWidth="1" />
-
-    {/* LINE */}
-    <polyline
-      fill="none"
-      stroke="#22c55e"
-      strokeWidth="3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      points={history.slice(-10).map((chat, i) => {
-        const words =
-          chat.messages?.reduce(
-            (s, m) => s + (m.content?.split(/\s+/).length || 0),
-            0
-          ) || 0;
-
-        return `${i * 35},${70 - Math.min(words / 5, 55)}`;
-      }).join(" ")}
-    />
-
-    {/* DOTS */}
-    {history.slice(-10).map((chat, i) => {
-      const words =
-        chat.messages?.reduce(
-          (s, m) => s + (m.content?.split(/\s+/).length || 0),
-          0
-        ) || 0;
-
-      const x = i * 35;
-      const y = 70 - Math.min(words / 5, 55);
-
-      return (
-        <circle key={chat.chatId} cx={x} cy={y} r="4" fill="#22c55e">
-          <title>{`${chat.title || "Session"} – ${words} words`}</title>
-        </circle>
-      );
-    })}
-  </svg>
+  {points.length ? (
+    <svg viewBox="0 0 700 100" preserveAspectRatio="none" className="w-full h-28 md:h-32" role="img" aria-label="Recent generated word count per session">
+      <line x1="12" y1="84" x2="688" y2="84" stroke="currentColor" opacity=".15" strokeWidth="1" />
+      {points.length > 1 && <polygon fill="#22c55e" opacity=".09" points={`${points[0].x},84 ${points.map(p=>`${p.x},${p.y}`).join(" ")} ${points[points.length-1].x},84`}/>}
+      <polyline fill="none" stroke="#22c55e" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" points={points.map(p=>`${p.x},${p.y}`).join(" ")} />
+      {points.map((p,i) => <circle key={i} cx={p.x} cy={p.y} r="3" fill="#22c55e"><title>{`${p.title}: ${p.words} generated words`}</title></circle>)}
+    </svg>
+  ) : (
+    <div className="h-28 flex items-center justify-center border-b border-black/10 dark:border-white/10 text-sm opacity-60">No generated sessions yet</div>
+  )}
 
   <p className="text-xs opacity-60 text-center mt-2">
     Based on words generated per session
@@ -568,10 +361,10 @@ const handleDownloadAnalysis = () => {
 
 
           <div className="space-y-2 text-sm">
-            {history.slice(0, 5).map((chat) => (
+            {displayedHistory.slice(0, 5).map((chat) => (
               <div
   key={chat.chatId}
-  onClick={() => navigate(`/history/${chat.chatId}`)}
+  onClick={() => !isSample && navigate(`/history/${chat.chatId}`)}
   className="cursor-pointer flex justify-between items-center px-4 py-3 rounded-xl
   bg-black/5 dark:bg-white/10 hover:bg-purple-500/10
   hover:scale-[1.02] transition-all duration-300"
@@ -586,7 +379,7 @@ const handleDownloadAnalysis = () => {
               </div>
             ))}
 
-            {history.length === 0 && (
+            {displayedHistory.length === 0 && (
               <p className="opacity-60">No activity yet</p>
             )}
             
@@ -594,7 +387,7 @@ const handleDownloadAnalysis = () => {
           
         </div>
         <p className="text-center text-xs opacity-50 mt-10">
-  Powered by AI-driven content intelligence
+  Content analytics · calculated on this device
 </p>
 
       </div>

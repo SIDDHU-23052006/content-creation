@@ -1,17 +1,5 @@
-import { getChatPrimaryType } from "../../utils/historyStorage";
-
-export default function UsageStats({ history }) {
-  const stats = history.reduce(
-    (acc, chat) => {
-      acc.total += 1;
-
-      const type = getChatPrimaryType(chat); // ✅ FIXED
-      acc.byType[type] = (acc.byType[type] || 0) + 1;
-
-      return acc;
-    },
-    { total: 0, byType: {} }
-  );
+export default function UsageStats({ metrics }) {
+  const stats = { total: metrics.total, byType: metrics.byType };
 
   return (
     <div
