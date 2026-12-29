@@ -118,6 +118,7 @@ export function createChatFromAB({
   title,
   userPrompt,
   assistantReply,
+  generationMeta,
   type,
 }) {
   const history = getHistory();
@@ -140,7 +141,7 @@ export function createChatFromAB({
         messageId: Date.now() + 1,
         role: "assistant",
         content: assistantReply,
-        meta: { type },
+        meta: { type, ...generationMeta },
         createdAt: new Date().toISOString(),
       },
     ],

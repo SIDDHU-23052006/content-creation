@@ -21,6 +21,40 @@ npm run dev
 
 Open the URL printed by Vite. To run the optional Flask analysis and data routes locally, install `requirements.txt` in a Python virtual environment and run `flask --app app run --port 5000` from the repo root. The Vite dev server forwards `/api` to that port. Generation requires a configured model provider; do not put private keys in Vite client variables or deploy them in the browser bundle.
 
+## Server-side AI generation
+
+The browser now calls `POST /api/generate`. Provider requests and credentials stay
+in Flask. Use **server-only** environment variable names:
+
+- `OPENAI_API_KEY` (optional `OPENAI_MODEL`, defaults to GPT-5 mini)
+- `GEMINI_API_KEY` (optional `GEMINI_MODEL`, defaults to Gemini 3.5 Flash-Lite)
+- `HF_TOKEN` (optional `HF_MODEL`, defaults to the current Mistral Nano preview
+  through the Hugging Face router; availability depends on your token and plan)
+- `MONGODB_URI` in deployed environments, for shared generation usage counters
+
+The backend temporarily accepts the old VITE-prefixed key names for existing
+deployments, but the frontend never reads them. Rotate previously exposed
+credentials immediately in each provider's dashboard, configure the new
+server-only names, and remove the old variables. Do not use browser-prefixed
+secrets or print credentials. Check older deployment URLs and provider usage as
+well; a fresh deployment cannot invalidate previously downloaded credentials.
+
+Production generation is limited to 5 requests/minute and 30/day per client IP,
+and 120 requests/day total (with up to three bounded provider attempts per
+request). It fails closed if shared quota tracking cannot connect to MongoDB.
+Local development uses an in-memory limiter; this is not real authentication.
+Configure provider budgets and tighter controls before opening a high-traffic
+public app. Actual provider/model and any fallback are returned independently
+from the generated draft. Provider errors are not exposed.
+
+Run the mocked routing/security tests without provider calls:
+
+```sh
+python -m unittest discover -s tests -v
+npm ci
+npm run build
+```
+
 ## Screenshots and architecture
 
 ### Application Architecture

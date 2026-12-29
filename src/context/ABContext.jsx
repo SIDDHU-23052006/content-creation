@@ -30,11 +30,13 @@ export function ABProvider({ children }) {
     });
   };
 
-  const setABResults = (resultA, resultB) => {
+  const setABResults = (resultA, resultB, metaA, metaB) => {
     setAbData(prev => ({
       ...prev,
       resultA,
       resultB,
+      metaA,
+      metaB,
       generating: false,
     }));
   };

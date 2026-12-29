@@ -1,3 +1,4 @@
+import { safeEditorHtml } from "../utils/safeHtml";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { getChatById } from "../utils/historyStorage";
@@ -41,7 +42,8 @@ const [currentSize, setCurrentSize] = useState("3");
   );
 
   if (msg && editorRef.current) {
-    editorRef.current.innerHTML = msg.content;
+    if (msg.editedAt) editorRef.current.innerHTML = safeEditorHtml(msg.content);
+    else editorRef.current.textContent = msg.content;
   }
 }, [chatId, messageId]);
 
@@ -56,7 +58,7 @@ const [currentSize, setCurrentSize] = useState("3");
   const handleSave = () => {
   if (!editorRef.current) return;
 
-  const newContent = editorRef.current.innerHTML;
+  const newContent = safeEditorHtml(editorRef.current.innerHTML);
 
   let history = JSON.parse(localStorage.getItem("creator_chat_history")) || [];
 

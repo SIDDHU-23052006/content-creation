@@ -37,9 +37,10 @@ const [attachedFiles, setAttachedFiles] = useState([]);
   const inputRef = useRef(null);
   const [variationOpen, setVariationOpen] = useState(false);
 const [variations, setVariations] = useState([]);
+const [variationMeta, setVariationMeta] = useState(null);
 const [loadingVariations, setLoadingVariations] = useState(false);
 
-  const [model, setModel] = useState("gpt-3.4");
+  const [model, setModel] = useState("openai");
   const [modelOpen, setModelOpen] = useState(false);
 
   const [showOptions, setShowOptions] = useState(false);
@@ -271,12 +272,12 @@ const handleGenerate = async () => {
           model,
         });
 
-        return result.content;
+        return result;
       },
 
       // after each generation
       (item) => {
-        onResult?.(item.content || "Failed to generate content.");
+        onResult?.(item.content || "Failed to generate content.", item.chatId, item.meta || { failed: !item.success });
       }
     );
 
@@ -341,7 +342,9 @@ const result = await generateContent({
     onResult?.(
       typeof result?.content === "string" && result.content.trim()
         ? result.content
-        : "No content generated."
+        : "No content generated.",
+      result?.chatId,
+      { provider: result?.provider, model: result?.model, fallback: result?.fallback, failed: result?.failed }
     );
 
     if (isNewSession && result?.chatId) {
@@ -735,6 +738,7 @@ ${activeTemplate ? `TEMPLATE:\n${activeTemplate.structure}` : ""}
             : [];
 
         setVariations(parts);
+        setVariationMeta({ provider: result.provider, model: result.model, fallback: result.fallback, failed: result.failed });
         setLoadingVariations(false);
       }
     }}
@@ -775,7 +779,7 @@ ${activeTemplate ? `TEMPLATE:\n${activeTemplate.structure}` : ""}
             <button
               key={i}
               onClick={() => {
-                onResult?.(v);
+                onResult?.(v, null, variationMeta);
                 setVariationOpen(false);
               }}
               className="w-full text-left px-4 py-3 text-sm hover:bg-purple-600/10 border-b last:border-none"
@@ -807,10 +811,10 @@ ${activeTemplate ? `TEMPLATE:\n${activeTemplate.structure}` : ""}
         "
       >
         <Cpu size={14} className="text-purple-500" />
-        {model === "gpt-3.4"
-          ? "GPT-3.4"
-          : model === "flash-2.5"
-          ? "Flash 2.5"
+        {model === "openai"
+          ? "OpenAI"
+          : model === "gemini"
+          ? "Gemini"
           : "Mistral"}
       </button>
 
@@ -832,8 +836,8 @@ ${activeTemplate ? `TEMPLATE:\n${activeTemplate.structure}` : ""}
             "
           >
             {[
-              { id: "gpt-3.4", label: "GPT-3.4", sub: "OpenAI" },
-              { id: "flash-2.5", label: "Flash 2.5", sub: "Gemini" },
+              { id: "openai", label: "OpenAI", sub: "GPT" },
+              { id: "gemini", label: "Gemini", sub: "Flash-Lite" },
               { id: "mistral", label: "Mistral", sub: "HuggingFace" },
             ].map((item) => (
               <button

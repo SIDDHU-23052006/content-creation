@@ -36,10 +36,12 @@ export async function processBulk(tasks, generator, onItemDone) {
       const result = await generator(task);
 
       onItemDone({
-        success: true,
+        success: !result?.failed,
         topic: task.topic,
         type: task.detectedType,
-        content: result
+        content: result?.content ?? result,
+        chatId: result?.chatId,
+        meta: result && typeof result === "object" ? { provider: result.provider, model: result.model, fallback: result.fallback, failed: result.failed } : null
       });
 
       // 🔥 RATE LIMIT PROTECTION

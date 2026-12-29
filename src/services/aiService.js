@@ -2,6 +2,7 @@ import { templates } from "../utils/templates";
 import { postProcess } from "../utils/postProcessor";
 import { validateContent } from "../utils/validator";
 import { trackGeneration } from "../utils/usageTracker";
+import { detectContentType } from "../utils/bulkProcessor";
 import {
   saveChatMessage,
   updateChatTitle,
@@ -106,94 +107,19 @@ Return ONLY the final content in ${profile.language}.
   return `${template.system}\n${personalizationBlock}\n${prompt}`;
 }
 
-async function callOpenAI(prompt) {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+async function generateWithFallback(prompt, preferredModel = "openai") {
+  const res = await fetch("/api/generate", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${import.meta.env.VITE_OPENAI_API_KEY}`,
-    },
-      body: JSON.stringify({
-      model: "gpt-3.5-turbo",
-      messages: [
-        { role: "system", content: "You are an expert AI content creator. Your outputs must be highly accurate, relatable, and strictly follow the user's instructions without unnecessary conversational filler." },
-        { role: "user", content: prompt },
-      ],
-      temperature: 0.3,
-      top_p: 0.8,
-      max_tokens: 1500,
-    }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, model: preferredModel }),
+    signal: AbortSignal.timeout(35000),
   });
-
-  if (!res.ok) throw new Error("OpenAI failed");
-  const data = await res.json();
-  return data?.choices?.[0]?.message?.content || "";
-}
-
-async function callGemini(prompt) {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${import.meta.env.VITE_GEMINI_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.3,
-          topP: 0.8,
-        }
-      }),
-    }
-  );
-
-  if (!res.ok) throw new Error("Gemini failed");
-  const data = await res.json();
-  return data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-}
-
-async function callMistral(prompt) {
-  const res = await fetch(
-    "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${import.meta.env.VITE_HF_API_KEY}`,
-      },
-      body: JSON.stringify({ 
-        inputs: prompt,
-        parameters: {
-          temperature: 0.3,
-          top_p: 0.8,
-          max_new_tokens: 1500
-        }
-      }),
-    }
-  );
-
-  if (!res.ok) throw new Error("HuggingFace failed");
-  const data = await res.json();
-  return data?.[0]?.generated_text || "";
-}
-async function generateWithFallback(prompt, preferredModel) {
-  const order =
-    preferredModel === "gpt-3.4"
-      ? ["openai", "gemini", "mistral"]
-      : preferredModel === "flash-2.5"
-      ? ["gemini", "openai", "mistral"]
-      : ["mistral", "openai", "gemini"];
-
-  for (const model of order) {
-    try {
-      if (model === "openai") return await callOpenAI(prompt);
-      if (model === "gemini") return await callGemini(prompt);
-      if (model === "mistral") return await callMistral(prompt);
-    } catch (err) {
-      console.warn(`${model} failed. Trying fallback...`);
-    }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || typeof data.content !== "string" || !data.content.trim()) {
+    const message = typeof data.error === "string" ? data.error : "AI generation is temporarily unavailable.";
+    throw new Error(message);
   }
-
-  throw new Error("All AI providers failed");
+  return data;
 }
 
 export async function generateGeneralBulk({
@@ -334,7 +260,7 @@ meta: {
     });
 
 /* ================= AI PROVIDER CALLS ================= */
-const rawContent = await generateWithFallback(finalPrompt, model);
+const { content: rawContent, provider, model: actualModel, fallback } = await generateWithFallback(finalPrompt, model);
 
 
 if (!rawContent.trim()) {
@@ -352,6 +278,7 @@ if (!rawContent.trim()) {
       chatId: activeChatId,
       role: "assistant",
       content,
+      meta: { provider, model: actualModel, fallback },
     });
 
     /* ================= UPDATE PROFILE HEATMAP ================= */
@@ -366,13 +293,17 @@ trackGeneration(type);
       content,
       issues,
       chatId: activeChatId,
+      provider,
+      model: actualModel,
+      fallback,
     };
   } catch (error) {
-    console.error("AI generation error:", error);
+    console.warn("AI generation unavailable");
 
     return {
       content:
-        "❌ Unable to generate content right now. Please ensure the AI model is running and try again.",
+        error?.message || "Unable to generate content right now. Please try again.",
+      failed: true,
       issues: ["AI generation failed"],
       chatId,
     };

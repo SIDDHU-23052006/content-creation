@@ -9,7 +9,7 @@ except ImportError:
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from analysis import analyze_content
-from analysis import analyze_content
+from generation import (ALIASES, ORDER, MAX_PROMPT, RateLimitError, QuotaUnavailable, ProviderUnavailable, generate, reserve_generation, get_provider_config)
 
 app = Flask(__name__)
 CORS(app)
@@ -19,7 +19,7 @@ MONGO_URI = os.environ.get("MONGODB_URI")
 USE_MONGO = bool(MONGO_URI and MongoClient)
 
 if USE_MONGO:
-    mongo_client = MongoClient(MONGO_URI)
+    mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000, connectTimeoutMS=3000, socketTimeoutMS=5000)
     mongo_db = mongo_client.get_database() # Uses default db in URI
     mongo_collection = mongo_db["user_data"]
 else:
@@ -39,6 +39,49 @@ else:
         conn.close()
 
     init_db()
+
+@app.route("/api/generate", methods=["POST"])
+def generate_content():
+    # Same-origin browser requests only; this is an additional barrier, not authentication.
+    origin = request.headers.get("Origin")
+    allowed_origins = {request.host_url.rstrip("/"), "https://content-creation-lac.vercel.app"}
+    if not os.environ.get("VERCEL"):
+        allowed_origins.update({"http://localhost:5173", "http://127.0.0.1:5173"})
+    if origin and origin not in allowed_origins:
+        return jsonify({"error": "Request origin not allowed."}), 403
+    if not request.is_json:
+        return jsonify({"error": "JSON request required."}), 415
+    if request.content_length is None or request.content_length > 70000:
+        return jsonify({"error": "Request too large."}), 413
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("prompt"), str):
+        return jsonify({"error": "Enter a valid prompt."}), 400
+    prompt = data["prompt"].strip()
+    preferred = data.get("model", "openai")
+    if not isinstance(preferred, str):
+        return jsonify({"error": "Unknown model."}), 400
+    preferred = ALIASES.get(preferred, preferred)
+    if preferred not in ORDER or not 1 <= len(prompt) <= MAX_PROMPT:
+        return jsonify({"error": "Select a supported model and enter a prompt of up to 16,000 characters."}), 400
+    if not any(get_provider_config(name) for name in ORDER):
+        return jsonify({"error": "AI generation is not configured yet."}), 503
+    production = bool(os.environ.get("VERCEL"))
+    # Vercel supplies this trusted address header; never trust arbitrary client X-Forwarded-For.
+    ip = (request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip() if production else request.remote_addr) or "unknown"
+    quota = mongo_db["ai_generation_quota"] if USE_MONGO else None
+    try:
+        reserve_generation(quota, ip, production)
+        result = generate(prompt, preferred)
+    except RateLimitError:
+        return jsonify({"error": "Generation limit reached. Please try again later."}), 429
+    except QuotaUnavailable:
+        return jsonify({"error": "AI generation is temporarily paused until its usage limits are available."}), 503
+    except ProviderUnavailable:
+        return jsonify({"error": "No AI provider is available right now. Please try again later."}), 503
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 @app.route("/api/analyze", methods=["POST"])
 def analyze():
