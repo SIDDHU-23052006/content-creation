@@ -63,6 +63,12 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(generation.RateLimitError):
             generation.reserve_generation(collection, "demo", True, now=1000)
 
+    def test_mongo_credentials_are_escaped(self):
+        raw = "mongodb://demo:password@with#characters@example.invalid:27017/demo"
+        expected = "mongodb://demo:password%40with%23characters@example.invalid:27017/demo"
+        self.assertEqual(application.normalize_mongo_uri(raw), expected)
+        self.assertEqual(application.normalize_mongo_uri(expected), expected)
+
     def test_provider_payloads(self):
         demo = {"choices":[{"message":{"content":"Hello"}}],"model":"gpt-5-mini"}
         with patch.object(generation,"_post",return_value=demo) as call:

@@ -1,8 +1,10 @@
 import sqlite3
 import json
 import os
+from urllib.parse import quote, unquote
 try:
     from pymongo import MongoClient
+    from pymongo.errors import InvalidURI
 except ImportError:
     MongoClient = None
 
@@ -16,13 +18,34 @@ CORS(app)
 
 DB_FILE = "/tmp/database.sqlite" if os.environ.get('VERCEL') else "database.sqlite"
 MONGO_URI = os.environ.get("MONGODB_URI")
-USE_MONGO = bool(MONGO_URI and MongoClient)
+MONGO_CONFIGURED = bool(MONGO_URI)
+USE_MONGO = False
 
-if USE_MONGO:
-    mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000, connectTimeoutMS=3000, socketTimeoutMS=5000)
-    mongo_db = mongo_client.get_database() # Uses default db in URI
-    mongo_collection = mongo_db["user_data"]
-else:
+def normalize_mongo_uri(uri):
+    """Escape raw userinfo on malformed Mongo connection strings, without logging it."""
+    scheme, sep, rest = uri.partition("://")
+    userinfo, at, host = rest.rpartition("@")
+    user, colon, password = userinfo.partition(":")
+    if not (sep and scheme in {"mongodb", "mongodb+srv"} and at and colon and host):
+        return uri
+    return f"{scheme}://{quote(unquote(user), safe='')}:{quote(unquote(password), safe='')}@{host}"
+
+if MONGO_CONFIGURED and MongoClient:
+    try:
+        opts = dict(serverSelectionTimeoutMS=3000, connectTimeoutMS=3000, socketTimeoutMS=5000)
+        try:
+            mongo_client = MongoClient(MONGO_URI, **opts)
+        except InvalidURI:
+            mongo_client = MongoClient(normalize_mongo_uri(MONGO_URI), **opts)
+        mongo_db = mongo_client.get_default_database(default=os.environ.get("MONGODB_DB_NAME", "info_creator"))
+        mongo_collection = mongo_db["user_data"]
+        USE_MONGO = True
+    except Exception:
+        # Keep analysis and the app available, but do not silently switch configured
+        # production data or generation quotas to ephemeral storage.
+        app.logger.warning("MongoDB configuration unavailable; persistence and generation paused")
+
+if not MONGO_CONFIGURED:
     def init_db():
         conn = sqlite3.connect(DB_FILE)
         cursor = conn.cursor()
@@ -94,6 +117,8 @@ def analyze():
 
 @app.route("/api/db/save", methods=["POST"])
 def save_data():
+    if MONGO_CONFIGURED and not USE_MONGO:
+        return jsonify({"error": "Database configuration unavailable"}), 503
     data = request.json
     user_id = data.get("user_id")
     key = data.get("key")
@@ -130,6 +155,8 @@ def save_data():
 
 @app.route("/api/db/load", methods=["GET"])
 def load_data():
+    if MONGO_CONFIGURED and not USE_MONGO:
+        return jsonify({"error": "Database configuration unavailable"}), 503
     user_id = request.args.get("user_id")
     
     if not user_id:
