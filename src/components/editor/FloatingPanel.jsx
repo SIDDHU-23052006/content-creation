@@ -1,3 +1,4 @@
+import { safeEditorHtml } from "../../utils/safeHtml";
 import { X, Minus } from "lucide-react";
 
 export default function FloatingPanel({
@@ -28,7 +29,7 @@ export default function FloatingPanel({
       {/* Content */}
       <div className="p-4 max-h-[400px] overflow-auto text-sm">
         <div
-          dangerouslySetInnerHTML={{ __html: content }}
+          dangerouslySetInnerHTML={{ __html: safeEditorHtml(content) }}
           className="prose prose-invert max-w-none"
         />
       </div>
