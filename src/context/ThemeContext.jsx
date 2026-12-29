@@ -1,3 +1,4 @@
+import { workspaceStorage } from "../services/workspaceStorage.js";
 import { createContext, useState, useEffect } from "react";
 
 export const ThemeContext = createContext();
@@ -7,7 +8,7 @@ export default function ThemeProvider({ children }) {
   /* ---------------- INITIAL THEME DETECTION ---------------- */
 
   const getInitialTheme = () => {
-    const saved = localStorage.getItem("theme");
+    const saved = workspaceStorage.getItem("theme");
 
     // user manually selected before
     if (saved === "dark") return true;
@@ -19,7 +20,7 @@ export default function ThemeProvider({ children }) {
 
   const [dark, setDark] = useState(getInitialTheme);
   const [advancedMode, setAdvancedMode] = useState(() => {
-    return localStorage.getItem("advancedMode") === "true";
+    return workspaceStorage.getItem("advancedMode") === "true";
   });
 
   /* ---------------- APPLY DARK MODE (IMPORTANT) ---------------- */
@@ -29,10 +30,10 @@ export default function ThemeProvider({ children }) {
 
     if (dark) {
       root.classList.add("dark");
-      localStorage.setItem("theme", "dark");
+      workspaceStorage.setItem("theme", "dark");
     } else {
       root.classList.remove("dark");
-      localStorage.setItem("theme", "light");
+      workspaceStorage.setItem("theme", "light");
     }
   }, [dark]);
 
@@ -43,10 +44,10 @@ export default function ThemeProvider({ children }) {
 
     if (advancedMode) {
       root.classList.add("advanced");
-      localStorage.setItem("advancedMode", "true");
+      workspaceStorage.setItem("advancedMode", "true");
     } else {
       root.classList.remove("advanced");
-      localStorage.setItem("advancedMode", "false");
+      workspaceStorage.setItem("advancedMode", "false");
     }
   }, [advancedMode]);
 
@@ -56,7 +57,7 @@ export default function ThemeProvider({ children }) {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
 
     const handler = (e) => {
-      if (!localStorage.getItem("theme")) {
+      if (!workspaceStorage.getItem("theme")) {
         setDark(e.matches);
       }
     };

@@ -1,9 +1,10 @@
+import { workspaceStorage } from "../services/workspaceStorage.js";
 const STORAGE_KEY = "creator_chat_history";
 
 /* ================= GET ALL CHATS ================= */
 export function getHistory() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+    return JSON.parse(workspaceStorage.getItem(STORAGE_KEY)) || [];
   } catch (error) {
     console.error("Failed to parse history:", error);
     return [];
@@ -30,7 +31,7 @@ export function createChatIfNotExists(chatId, title) {
 
 
   history.unshift(newChat); // newest on top
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+  workspaceStorage.setItem(STORAGE_KEY, JSON.stringify(history));
 
   return newChatId;
 }
@@ -60,7 +61,7 @@ if (chatId === "__AB_TEST__" || meta?.abTest) {
     createdAt: new Date().toISOString(),
   });
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+  workspaceStorage.setItem(STORAGE_KEY, JSON.stringify(history));
 }
 
 /* ================= UPDATE CHAT TITLE ================= */
@@ -73,7 +74,7 @@ export function updateChatTitle(chatId, title) {
   // Update only if still default
   if (chat && chat.title === "Untitled chat") {
     chat.title = title;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+    workspaceStorage.setItem(STORAGE_KEY, JSON.stringify(history));
   }
 }
 
@@ -85,12 +86,12 @@ export function getChatById(chatId) {
 /* ================= DELETE SINGLE CHAT ================= */
 export function deleteChat(chatId) {
   const updated = getHistory().filter((c) => c.chatId !== chatId);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  workspaceStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
 }
 
 /* ================= CLEAR ALL HISTORY ================= */
 export function clearHistory() {
-  localStorage.removeItem(STORAGE_KEY);
+  workspaceStorage.removeItem(STORAGE_KEY);
 }
 
 
@@ -148,7 +149,7 @@ export function createChatFromAB({
   };
 
   history.unshift(newChat);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+  workspaceStorage.setItem(STORAGE_KEY, JSON.stringify(history));
 
   return newChatId;
 }

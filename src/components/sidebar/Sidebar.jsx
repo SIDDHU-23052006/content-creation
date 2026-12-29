@@ -1,3 +1,5 @@
+import { signOut } from "../../services/authService";
+import { workspaceStorage } from "../../services/workspaceStorage.js";
 import {
   Search,
   Image,
@@ -37,7 +39,7 @@ const renameInputRef = useRef(null);
 const [user, setUser] = useState({ username: "Guest", email: "" });
 
 useEffect(() => {
-  const savedUser = localStorage.getItem("user");
+  const savedUser = workspaceStorage.getItem("user");
   if (savedUser) {
     setUser(JSON.parse(savedUser));
   }
@@ -83,9 +85,14 @@ useEffect(() => {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
-  useEffect(() => {
-  setHistory(getHistory());
-}, [localStorage.getItem("creator_chat_history")]);
+  useEffect(()=>{
+ const refresh=()=>setHistory(getHistory());
+ window.addEventListener("workspace-local-change",refresh);
+ window.addEventListener("database-sync-complete",refresh);
+ window.addEventListener("storage",refresh);
+ refresh();
+ return()=>{window.removeEventListener("workspace-local-change",refresh);window.removeEventListener("database-sync-complete",refresh);window.removeEventListener("storage",refresh);};
+},[]);
 
   /* ================= SEARCH OVERLAY OUTSIDE CLICK ================= */
 const handleSearchOverlayClick = (e) => {
@@ -132,7 +139,7 @@ const deleteSingleChat = (chatId) => {
       (chat) => chat.chatId !== chatId
     );
 
-    localStorage.setItem(
+    workspaceStorage.setItem(
       "creator_chat_history",
       JSON.stringify(updatedHistory)
     );
@@ -154,7 +161,7 @@ const saveRename = (chatId) => {
       : chat
   );
 
-  localStorage.setItem("creator_chat_history", JSON.stringify(updated));
+  workspaceStorage.setItem("creator_chat_history", JSON.stringify(updated));
   setHistory(updated);
   setRenamingId(null);
 };
@@ -427,10 +434,7 @@ useEffect(() => {
   icon={LogOut}
   label="Sign Out"
   danger
-  onClick={() => {
-    localStorage.removeItem("isLoggedIn");
-    navigate("/"); // ✅ Intro page
-  }}
+  onClick={async () => { try { await signOut(); navigate("/"); } catch (err) { window.alert(err.message || "Could not sign out. Please retry."); } }}
 />
 
             </div>

@@ -1,9 +1,9 @@
+import { getWorkspaceSession } from "../services/workspaceStorage";
+import { motion, useReducedMotion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import {
   TrendingUp,
   TrendingDown,
-  BarChart3,
-  Activity,
   Lightbulb,
   Download ,
 } from "lucide-react";
@@ -11,15 +11,20 @@ import { dashboardMetrics, sampleHistory } from "../utils/dashboardMetrics";
 import UsageStats from "../components/analytics/UsageStats";
 import { getHistory } from "../utils/historyStorage";
 import { useEffect, useMemo, useState } from "react";
-import { getChatPrimaryType } from "../utils/historyStorage";
+import AnimatedMetric, { MetricBar, useAnimatedMetric } from "../components/analytics/AnimatedMetric";
+import { downloadDashboardReport } from "../utils/dashboardReports";
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const reducedMotion = useReducedMotion();
   const [history, setHistory] = useState(() => {
     const stored = getHistory();
     return Array.isArray(stored) ? stored : [];
   });
   const [showSample, setShowSample] = useState(false);
+  const [range, setRange] = useState(30);
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     const refresh = () => {
@@ -37,25 +42,24 @@ export default function Dashboard() {
   }, []);
 
   const actual = useMemo(() => dashboardMetrics(history), [history]);
-  const isSample = !actual.total && showSample;
+  const demo = getWorkspaceSession().mode === "demo";
+  const isSample = demo || (!actual.total && showSample);
   const sample = useMemo(() => sampleHistory(), []);
-  const displayedHistory = isSample ? sample : history;
-  const metrics = useMemo(() => dashboardMetrics(displayedHistory), [displayedHistory]);
+  const displayedHistory = demo ? history : isSample ? sample : history;
+  const metrics = useMemo(() => dashboardMetrics(displayedHistory, new Date(), range), [displayedHistory, range]);
   const { total: totalGenerations, topFormat: mostUsedType, wordsToday, productivity, quality, trend } = metrics;
+  const readabilityProgress = useAnimatedMetric(quality?.readability ?? 0);
   const points = trend.map((point, i) => {
     const max = Math.max(...trend.map(p => p.words), 1);
     return { ...point, x: trend.length === 1 ? 350 : 12 + i * 676 / (trend.length - 1), y: 84 - (point.words / max) * 65 };
   });
 
-  const handleDownloadAnalysis = () => {
-    if (!quality) return;
-    const data = { sample: isSample, method: "Local heuristic analysis; engagement is an estimate", ...quality };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = isSample ? "sample-content-analysis-report.json" : "content-analysis-report.json";
-    a.click();
-    URL.revokeObjectURL(url);
+  const exportReport = async format => {
+    setExportError("");
+    setExporting(true);
+    try { await downloadDashboardReport(format, metrics, isSample); }
+    catch { setExportError("Report could not be downloaded. Please try again."); }
+    finally { setExporting(false); }
   };
 
   return (
@@ -82,7 +86,7 @@ export default function Dashboard() {
       onClick={() => navigate("/home")}
       className="px-5 py-2 rounded-xl text-sm font-medium
       bg-gradient-to-r from-purple-500 to-pink-500 text-white
-      hover:scale-105 transition shadow-lg"
+      motion-safe:hover:scale-105 motion-safe:transition shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600"
     >
       + Generate Content
     </button>
@@ -90,29 +94,40 @@ export default function Dashboard() {
 </div>
 
 
-        {!actual.total && (
+        {(!actual.total || demo) && (
           <div className="rounded-2xl border border-purple-500/20 bg-purple-500/10 p-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
             <div>
               <p className="font-semibold text-sm">{isSample ? "Sample analytics preview" : "No generated content in this browser yet"}</p>
               <p className="text-xs opacity-70 mt-1">{isSample ? "Illustrative data only. Your real history is unchanged." : "The dashboard uses content saved in this browser. Preview the graphs with sample data while your history is empty."}</p>
             </div>
-            <button onClick={() => setShowSample(v => !v)} className="shrink-0 text-sm rounded-lg bg-purple-600 text-white px-4 py-2 hover:bg-purple-700">
+            {!demo && <button onClick={() => setShowSample(v => !v)} className="shrink-0 text-sm rounded-lg bg-purple-600 text-white px-4 py-2 hover:bg-purple-700">
               {isSample ? "Show my analytics" : "Preview sample analytics"}
-            </button>
+            </button>}
           </div>
         )}
+        <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+          <div role="group" aria-label="Analytics date range" className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/10">
+            {[7,30,null].map(days => <button key={days ?? "all"} aria-pressed={range===days}
+              onClick={()=>setRange(days)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600 ${range===days ? "bg-purple-600 text-white shadow" : "hover:bg-purple-500/10"}`}>
+              {days ? `Last ${days} days` : "All time"}
+            </button>)}
+          </div>
+          <p className="text-xs opacity-70" aria-live="polite">{isSample ? "Sample analytics • " : ""}{metrics.total} generated {metrics.total === 1 ? "response" : "responses"}</p>
+        </div>
+        {actual.total > 0 && !metrics.total && <p className="text-sm bg-purple-500/10 rounded-xl p-4">No saved generations in this period. Try All time or a wider date range.</p>}
         {/* TOP GRID */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <UsageStats metrics={metrics} />
 
 
           {/* INSIGHTS */}
-          <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl">
+          <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl motion-safe:transition-all duration-300 motion-safe:hover:-translate-y-1 hover:shadow-2xl">
             <h2 className="text-lg font-semibold mb-4">Insights</h2>
             <div className="grid grid-cols-2 gap-4">
               <div>
   <p className="text-xs opacity-60">Total Generations</p>
-  <p className="text-xl font-semibold">{totalGenerations}</p>
+  <p className="text-xl font-semibold"><AnimatedMetric value={totalGenerations} /></p>
 </div>
 
 <div>
@@ -122,11 +137,11 @@ export default function Dashboard() {
 
 <div>
   <p className="text-xs opacity-60">Words Today</p>
-  <p className="text-xl font-semibold">{wordsToday}</p>
+  <p className="text-xl font-semibold"><AnimatedMetric value={wordsToday} /></p>
 </div>
 
 <div>
-  <p className="text-xs opacity-60">Productivity</p>
+  <p className="text-xs opacity-60">Productivity vs yesterday</p>
   <p className="text-xl font-semibold">
     {productivity === "Up" ? (
       <span className="flex items-center gap-1 text-green-500"><TrendingUp size={16} /> Up</span>
@@ -144,23 +159,21 @@ export default function Dashboard() {
     Content Quality Analysis
   </h2>
 
-  {quality && (
-    <button
-      onClick={handleDownloadAnalysis}
-      className="flex items-center gap-2 px-4 py-2 rounded-lg
-      bg-purple-500/10 text-purple-600
-      hover:bg-purple-500 hover:text-white
-      transition-all duration-300 shadow-sm"
-    >
-      <Download size={16} />
-      Download Report
-    </button>
+  {metrics.total > 0 && (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Download analytics report">
+      <Download size={16} aria-hidden="true" />
+      {["pdf","csv","json"].map(format=><button key={format} onClick={()=>exportReport(format)} disabled={exporting}
+        className="px-3 py-2 rounded-lg text-sm bg-purple-500/10 hover:bg-purple-600 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600 disabled:opacity-50" aria-label={`Download ${format.toUpperCase()} analytics report`}>
+        {format.toUpperCase()}
+      </button>)}
+    </div>
   )}
 </div>
 
 
+{exportError && <p role="alert" className="text-sm text-red-500">{exportError}</p>}
 <p className="text-xs text-center opacity-60">
-  {isSample ? "Sample content · local heuristic estimates" : "Analysis of your most recent generated content · local heuristic estimates"}
+  {isSample ? "Sample content · local heuristic estimates" : "Analysis of your most recent generation in the selected period · local heuristic estimates"}
 </p>
 {!quality && (
   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -180,13 +193,13 @@ export default function Dashboard() {
   <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
 
     {/* READABILITY */}
-    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl">
+    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl motion-safe:transition-all duration-300 motion-safe:hover:-translate-y-1 hover:shadow-2xl">
       <h2 className="font-semibold mb-4 bg-gradient-to-r from-purple-500 to-pink-500 bg-clip-text text-transparent">
         Readability
       </h2>
 
       <div className="relative w-40 h-40 mx-auto">
-        <svg className="w-full h-full rotate-[-90deg]">
+        <svg className="w-full h-full rotate-[-90deg]" aria-hidden="true">
           <circle cx="80" cy="80" r="70" stroke="#e5e7eb" strokeWidth="12" fill="none" />
           <circle
             cx="80"
@@ -196,21 +209,21 @@ export default function Dashboard() {
             strokeWidth="12"
             fill="none"
             strokeDasharray={440}
-            strokeDashoffset={440 - (440 * quality.readability) / 100}
+            strokeDashoffset={440 - (440 * readabilityProgress) / 100}
             strokeLinecap="round"
-            className="transition-all duration-1000"
+            className="motion-safe:transition-all motion-safe:duration-300"
           />
         </svg>
 
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-3xl font-bold">{quality.readability}</span>
+          <span className="text-3xl font-bold"><AnimatedMetric value={quality.readability} /></span>
           <span className="text-xs opacity-60">Readability</span>
         </div>
       </div>
     </div>
 
     {/* ENGAGEMENT & SENTIMENT */}
-    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl">
+    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl motion-safe:transition-all duration-300 motion-safe:hover:-translate-y-1 hover:shadow-2xl">
       <h2 className="font-semibold mb-4 bg-gradient-to-r from-purple-500 to-pink-500 bg-clip-text text-transparent">
         Engagement & Sentiment
       </h2>
@@ -226,28 +239,27 @@ export default function Dashboard() {
       </span>
 
       <div className="h-3 rounded-full bg-black/10 dark:bg-white/10 mb-6">
-        <div
-          className={`h-3 rounded-full transition-all duration-700 ${
+        <MetricBar label="Estimated sentiment strength" value={Math.abs(quality.sentiment_score) * 100}
+          className={`h-3 rounded-full ${
             quality.sentiment === "Positive"
               ? "bg-green-500"
               : quality.sentiment === "Negative"
               ? "bg-red-500"
               : "bg-blue-500"
           }`}
-          style={{ width: `${Math.abs(quality.sentiment_score) * 100}%` }}
         />
       </div>
 
       <div className="text-center">
         <div className="text-3xl font-bold text-purple-600">
-          {quality.engagement}%
+          <AnimatedMetric value={quality.engagement} suffix="%" />
         </div>
         <p className="text-xs opacity-60">Estimated engagement potential</p>
       </div>
     </div>
 
     {/* KEYWORDS */}
-    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl">
+    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl motion-safe:transition-all duration-300 motion-safe:hover:-translate-y-1 hover:shadow-2xl">
       <h2 className="font-semibold mb-4 bg-gradient-to-r from-purple-500 to-pink-500 bg-clip-text text-transparent">
         Keyword Density
       </h2>
@@ -260,17 +272,14 @@ export default function Dashboard() {
             <span>{k.density}%</span>
           </div>
           <div className="h-2 bg-black/10 dark:bg-white/10 rounded-full">
-            <div
-              className="h-2 bg-purple-500 rounded-full transition-all duration-700"
-              style={{ width: `${k.density}%` }}
-            />
+            <MetricBar label={`${k.keyword} density`} value={k.density} className="h-2 bg-purple-500 rounded-full" />
           </div>
         </div>
       ))}
     </div>
 
     {/* SUGGESTIONS */}
-    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl">
+    <div className="bg-white/80 dark:bg-black/60 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl p-6 shadow-xl motion-safe:transition-all duration-300 motion-safe:hover:-translate-y-1 hover:shadow-2xl">
       <h2 className="font-semibold mb-4 bg-gradient-to-r from-purple-500 to-pink-500 bg-clip-text text-transparent">
         Suggestions
       </h2>
@@ -282,17 +291,16 @@ export default function Dashboard() {
 ) : (
   <ul className="space-y-3 text-sm">
     {quality.suggestions.map((s, i) => (
-      <li
-        key={i}
+      <li key={i}><button type="button" disabled={isSample}
         onClick={() =>
           navigate("/home", {
             state: { improveWith: s.text },
           })
         }
-        className="cursor-pointer group flex flex-col gap-2
+        className="w-full text-left cursor-pointer group flex flex-col gap-2
         bg-purple-500/10 px-4 py-3 rounded-xl
         transition-all duration-300
-        hover:bg-purple-500/20 hover:scale-[1.02]"
+        hover:bg-purple-500/20 motion-safe:hover:scale-[1.02] focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600 disabled:cursor-default"
       >
         <div className="flex items-start gap-3">
           <Lightbulb size={18} className="text-purple-500 mt-0.5" />
@@ -318,9 +326,9 @@ export default function Dashboard() {
         </p>
 
         <p className="text-[11px] text-purple-600 opacity-0 group-hover:opacity-100 transition">
-          Click to improve content →
+          {isSample ? "Illustrative suggestion" : "Click to improve content →"}
         </p>
-      </li>
+      </button></li>
     ))}
   </ul>
 )}
@@ -338,16 +346,15 @@ export default function Dashboard() {
     <svg viewBox="0 0 700 100" preserveAspectRatio="none" className="w-full h-28 md:h-32" role="img" aria-label="Recent generated word count per session">
       <line x1="12" y1="84" x2="688" y2="84" stroke="currentColor" opacity=".15" strokeWidth="1" />
       {points.length > 1 && <polygon fill="#22c55e" opacity=".09" points={`${points[0].x},84 ${points.map(p=>`${p.x},${p.y}`).join(" ")} ${points[points.length-1].x},84`}/>}
-      <polyline fill="none" stroke="#22c55e" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" points={points.map(p=>`${p.x},${p.y}`).join(" ")} />
+      <motion.polyline key={`trend-${range}-${points.map(p=>p.words).join("-")}`} initial={reducedMotion ? false : { pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: reducedMotion ? 0 : .65 }} fill="none" stroke="#22c55e" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" points={points.map(p=>`${p.x},${p.y}`).join(" ")} />
       {points.map((p,i) => <circle key={i} cx={p.x} cy={p.y} r="3" fill="#22c55e"><title>{`${p.title}: ${p.words} generated words`}</title></circle>)}
     </svg>
   ) : (
     <div className="h-28 flex items-center justify-center border-b border-black/10 dark:border-white/10 text-sm opacity-60">No generated sessions yet</div>
   )}
 
-  <p className="text-xs opacity-60 text-center mt-2">
-    Based on words generated per session
-  </p>
+  <p className="text-xs opacity-60 text-center mt-2">Latest {points.length || "0"} sessions • words generated per session</p>
+  {points.length > 0 && <details className="text-xs mt-3"><summary className="cursor-pointer font-medium focus-visible:outline focus-visible:outline-purple-500">View chart data</summary><div className="overflow-x-auto"><table className="w-full text-left mt-2"><thead><tr><th scope="col">Session</th><th scope="col">Date</th><th scope="col">Words</th></tr></thead><tbody>{points.map((p,i)=><tr key={i}><td className="pr-3 py-1 break-words">{p.title}</td><td className="pr-3">{new Date(p.time).toLocaleDateString()}</td><td>{p.words}</td></tr>)}</tbody></table></div></details>}
 </div>
 
 
@@ -361,25 +368,25 @@ export default function Dashboard() {
 
 
           <div className="space-y-2 text-sm">
-            {displayedHistory.slice(0, 5).map((chat) => (
-              <div
+            {metrics.recent.map((chat) => (
+              <button type="button" disabled={isSample}
   key={chat.chatId}
-  onClick={() => !isSample && navigate(`/history/${chat.chatId}`)}
-  className="cursor-pointer flex justify-between items-center px-4 py-3 rounded-xl
+  onClick={() => (!isSample || demo) && navigate(`/history/${chat.chatId}`)}
+  className="w-full text-left cursor-pointer flex gap-3 justify-between items-center px-4 py-3 rounded-xl
   bg-black/5 dark:bg-white/10 hover:bg-purple-500/10
-  hover:scale-[1.02] transition-all duration-300"
+  motion-safe:hover:scale-[1.02] motion-safe:transition-all duration-300 focus-visible:outline focus-visible:outline-purple-600 disabled:cursor-default"
 >
 
 
                 <span className="truncate">{chat.title || "Untitled content"}</span>
                 <span className="px-3 py-1 text-xs rounded-full bg-purple-500/10 text-purple-600">
-  {getChatPrimaryType(chat)}
+  {chat.type}
 </span>
 
-              </div>
+              </button>
             ))}
 
-            {displayedHistory.length === 0 && (
+            {metrics.recent.length === 0 && (
               <p className="opacity-60">No activity yet</p>
             )}
             

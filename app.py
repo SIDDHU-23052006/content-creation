@@ -1,6 +1,7 @@
-import sqlite3
 import json
 import os
+import re
+from functools import wraps
 from urllib.parse import quote, unquote
 try:
     from pymongo import MongoClient
@@ -8,15 +9,14 @@ try:
 except ImportError:
     MongoClient = None
 
-from flask import Flask, request, jsonify
-from flask_cors import CORS
+from flask import Flask, request, jsonify, g
+from auth_storage import (AuthStore, AuthRateLimit, DuplicateAccount, RevisionConflict, COOKIE, SESSION_SECONDS, password_matches, password_hash)
 from analysis import analyze_content
 from generation import (ALIASES, ORDER, MAX_PROMPT, RateLimitError, QuotaUnavailable, ProviderUnavailable, generate, reserve_generation, get_provider_config)
 
 app = Flask(__name__)
-CORS(app)
 
-DB_FILE = "/tmp/database.sqlite" if os.environ.get('VERCEL') else "database.sqlite"
+DB_FILE = os.environ.get("INFO_CREATOR_DEV_DB", "private-dev.sqlite")
 MONGO_URI = os.environ.get("MONGODB_URI")
 MONGO_CONFIGURED = bool(MONGO_URI)
 USE_MONGO = False
@@ -45,33 +45,175 @@ if MONGO_CONFIGURED and MongoClient:
         # production data or generation quotas to ephemeral storage.
         app.logger.warning("MongoDB configuration unavailable; persistence and generation paused")
 
-if not MONGO_CONFIGURED:
-    def init_db():
-        conn = sqlite3.connect(DB_FILE)
-        cursor = conn.cursor()
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS user_data (
-                user_id TEXT,
-                key TEXT,
-                value TEXT,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (user_id, key)
-            )
-        ''')
-        conn.commit()
-        conn.close()
+STORE = None
+STORE_INITIALIZED = False
 
-    init_db()
+def production():
+    return bool(os.environ.get("VERCEL") or os.environ.get("FLASK_ENV") == "production")
+
+def auth_store():
+    global STORE, STORE_INITIALIZED
+    # Even if Vercel's ephemeral filesystem is writable, never use it for accounts.
+    if (MONGO_CONFIGURED or production()) and not USE_MONGO:
+        raise RuntimeError("Authentication database unavailable")
+    if STORE is None:
+        STORE = AuthStore(mongo=mongo_db) if USE_MONGO else AuthStore(database_path=DB_FILE)
+    if not STORE_INITIALIZED:
+        STORE.initialize()
+        STORE_INITIALIZED = True
+    return STORE
+
+def unavailable():
+    return jsonify({"error": "Account service temporarily unavailable. Please try again later."}), 503
+
+def client_ip():
+    return ((request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip()
+             if os.environ.get("VERCEL") else request.remote_addr) or "unknown")
+
+@app.before_request
+def guard_api():
+    if not request.path.startswith("/api/"):
+        return None
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        origin = request.headers.get("Origin")
+        allowed = {request.host_url.rstrip("/")}
+        # Dev uses Vite proxy; production Vercel supplies a HTTPS origin.
+        if os.environ.get("VERCEL"):
+            allowed.add("https://" + request.host)
+        if not production():
+            allowed.update({"http://localhost:5173", "http://127.0.0.1:5173"})
+        if origin and origin not in allowed:
+            return jsonify({"error": "Request origin not allowed."}), 403
+        if request.headers.get("Sec-Fetch-Site") == "cross-site":
+            return jsonify({"error": "Request origin not allowed."}), 403
+
+@app.after_request
+def no_cache_private(response):
+    if request.path.startswith(("/api/auth/", "/api/db/", "/api/generation-status")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+def authenticated(func):
+    @wraps(func)
+    def wrapped(*args, **kwargs):
+        try:
+            store = auth_store()
+            token = request.cookies.get(COOKIE)
+            account = store.session_account(token)
+        except Exception:
+            return unavailable()
+        if account is None:
+            return jsonify({"error": "Please sign in first."}), 401
+        g.account = account
+        g.auth_store = store
+        return func(*args, **kwargs)
+    return wrapped
+
+def user_response(account):
+    return {key: account[key] for key in ("id", "username", "email")}
+
+def auth_fields(signup):
+    if not request.is_json:
+        return None, (jsonify({"error": "JSON request required."}), 415)
+    if request.content_length is None or request.content_length > 4096:
+        return None, (jsonify({"error": "Request too large."}), 413)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "Invalid account details."}), 400)
+    email, password = data.get("email"), data.get("password")
+    if not isinstance(email, str) or not isinstance(password, str):
+        return None, (jsonify({"error": "Valid email and password required."}), 400)
+    email = email.strip().lower()
+    if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+", email):
+        return None, (jsonify({"error": "Enter a valid email address."}), 400)
+    if not 8 <= len(password) <= 128 or len(password.encode("utf-8")) > 512:
+        return None, (jsonify({"error": "Password must contain 8 to 128 characters."}), 400)
+    username = data.get("username")
+    if signup:
+        if not isinstance(username, str) or not 1 <= len(username.strip()) <= 80:
+            return None, (jsonify({"error": "Enter a display name (1 to 80 characters)."}), 400)
+        username = username.strip()
+        if any(ord(c) < 32 or ord(c) == 127 for c in username):
+            return None, (jsonify({"error": "Enter a valid display name."}), 400)
+    return (email, password, username), None
+
+# Fixed non-account hash equalizes the cost of missing-account login attempts.
+DUMMY_PASSWORD_HASH = password_hash("dummy-not-a-real-password")
+
+def auth_action(signup=False):
+    fields, error = auth_fields(signup)
+    if error:
+        return error
+    email, password, username = fields
+    try:
+        store = auth_store()
+        store.reserve_attempt(client_ip(), email)
+        if signup:
+            account = store.create_account(username, email, password)
+        else:
+            account = store.account(email)
+            valid = password_matches(account["password_hash"] if account else DUMMY_PASSWORD_HASH, password)
+            if not valid or account is None:
+                return jsonify({"error": "Invalid email or password."}), 401
+        old_token = request.cookies.get(COOKIE)
+        store.delete_session(old_token)
+        token = store.create_session(account["id"])
+    except DuplicateAccount:
+        return jsonify({"error": "Unable to create account. Try signing in or using another email."}), 409
+    except AuthRateLimit:
+        return jsonify({"error": "Too many attempts. Please try again in 15 minutes."}), 429
+    except Exception:
+        return unavailable()
+    response = jsonify({"user": user_response(account)})
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+                        secure=production(), samesite="Lax", path="/")
+    return response, (201 if signup else 200)
+
+@app.post("/api/auth/signup")
+def signup():
+    return auth_action(signup=True)
+
+@app.post("/api/auth/login")
+def login():
+    return auth_action()
+
+@app.get("/api/auth/me")
+@authenticated
+def me():
+    return jsonify({"user": user_response(g.account)})
+
+@app.post("/api/auth/logout")
+def logout():
+    token = request.cookies.get(COOKIE)
+    try:
+        if token:
+            auth_store().delete_session(token)
+    except Exception:
+        return unavailable()
+    response = jsonify({"success": True})
+    response.delete_cookie(COOKIE, httponly=True, secure=production(), samesite="Lax", path="/")
+    return response
+
+@app.get("/api/generation-status")
+def generation_status():
+    providers = {name: {"configured": bool(get_provider_config(name))} for name in ORDER}
+    any_provider = any(p["configured"] for p in providers.values())
+    try:
+        auth_store()
+        if USE_MONGO:
+            mongo_db.command("ping")
+        storage_ready = True
+    except Exception:
+        storage_ready = False
+    ready = any_provider and storage_ready
+    reason = ("No AI provider is configured." if not any_provider else
+              "Account or usage storage is unavailable." if not storage_ready else
+              "AI generation is configured. Sign in to generate content.")
+    return jsonify({"providers": providers, "ready": ready, "reason": reason})
 
 @app.route("/api/generate", methods=["POST"])
+@authenticated
 def generate_content():
-    # Same-origin browser requests only; this is an additional barrier, not authentication.
-    origin = request.headers.get("Origin")
-    allowed_origins = {request.host_url.rstrip("/"), "https://content-creation-lac.vercel.app"}
-    if not os.environ.get("VERCEL"):
-        allowed_origins.update({"http://localhost:5173", "http://127.0.0.1:5173"})
-    if origin and origin not in allowed_origins:
-        return jsonify({"error": "Request origin not allowed."}), 403
     if not request.is_json:
         return jsonify({"error": "JSON request required."}), 415
     if request.content_length is None or request.content_length > 70000:
@@ -88,12 +230,12 @@ def generate_content():
         return jsonify({"error": "Select a supported model and enter a prompt of up to 16,000 characters."}), 400
     if not any(get_provider_config(name) for name in ORDER):
         return jsonify({"error": "AI generation is not configured yet."}), 503
-    production = bool(os.environ.get("VERCEL"))
+    is_production = production()
     # Vercel supplies this trusted address header; never trust arbitrary client X-Forwarded-For.
-    ip = (request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip() if production else request.remote_addr) or "unknown"
+    ip = (request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip() if is_production else request.remote_addr) or "unknown"
     quota = mongo_db["ai_generation_quota"] if USE_MONGO else None
     try:
-        reserve_generation(quota, ip, production)
+        reserve_generation(quota, ip, is_production)
         result = generate(prompt, preferred)
     except RateLimitError:
         return jsonify({"error": "Generation limit reached. Please try again later."}), 429
@@ -115,71 +257,42 @@ def analyze():
 
     return jsonify(analyze_content(text))
 
-@app.route("/api/db/save", methods=["POST"])
-def save_data():
-    if MONGO_CONFIGURED and not USE_MONGO:
-        return jsonify({"error": "Database configuration unavailable"}), 503
-    data = request.json
-    user_id = data.get("user_id")
-    key = data.get("key")
-    value = data.get("value")
-    
-    if not user_id or not key:
-        return jsonify({"error": "Missing user_id or key"}), 400
-        
-    if isinstance(value, (dict, list)):
-        value_str = json.dumps(value)
-    else:
-        value_str = str(value)
-        
-    if USE_MONGO:
-        mongo_collection.update_one(
-            {"user_id": user_id, "key": key},
-            {"$set": {"value": value_str}},
-            upsert=True
-        )
-    else:
-        conn = sqlite3.connect(DB_FILE)
-        cursor = conn.cursor()
-        cursor.execute('''
-            INSERT INTO user_data (user_id, key, value)
-            VALUES (?, ?, ?)
-            ON CONFLICT(user_id, key) DO UPDATE SET
-            value = excluded.value,
-            updated_at = CURRENT_TIMESTAMP
-        ''', (user_id, key, value_str))
-        conn.commit()
-        conn.close()
-    
-    return jsonify({"success": True, "message": "Data saved to database"})
+SYNC_KEYS = {"creator_chat_history", "userProfile", "ai_feedback", "template_library", "user_templates", "creator-usage", "theme", "advancedMode"}
+def sync_key_allowed(key):
+    return isinstance(key, str) and (key in SYNC_KEYS or bool(re.fullmatch(r"ai_usage_\d{4}", key)))
 
-@app.route("/api/db/load", methods=["GET"])
+@app.post("/api/db/save")
+@authenticated
+def save_data():
+    if not request.is_json:
+        return jsonify({"error": "JSON request required."}), 415
+    if request.content_length is None or request.content_length > 2_000_000:
+        return jsonify({"error": "Request too large."}), 413
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not sync_key_allowed(data.get("key")) or "value" not in data:
+        return jsonify({"error": "Unsupported key or missing value."}), 400
+    rev = data.get("expected_revision")
+    if type(rev) is not int or not 0 <= rev < 2**53-1:
+        return jsonify({"error": "A valid expected_revision is required."}), 400
+    # Never inspect or honour a caller-supplied user_id, even if it matches another account.
+    try:
+        revision = g.auth_store.save(g.account["id"], data["key"], data["value"], rev)
+    except RevisionConflict:
+        return jsonify({"error": "Cloud data changed. Refresh before retrying.", "conflict": True}), 409
+    except Exception:
+        return unavailable()
+    return jsonify({"success": True, "revision": revision})
+
+@app.get("/api/db/load")
+@authenticated
 def load_data():
-    if MONGO_CONFIGURED and not USE_MONGO:
-        return jsonify({"error": "Database configuration unavailable"}), 503
-    user_id = request.args.get("user_id")
-    
-    if not user_id:
-        return jsonify({"error": "Missing user_id"}), 400
-        
-    if USE_MONGO:
-        cursor = mongo_collection.find({"user_id": user_id})
-        rows = [(doc["key"], doc["value"]) for doc in cursor]
-    else:
-        conn = sqlite3.connect(DB_FILE)
-        cursor = conn.cursor()
-        cursor.execute("SELECT key, value FROM user_data WHERE user_id = ?", (user_id,))
-        rows = cursor.fetchall()
-        conn.close()
-    
-    result = {}
-    for key, value in rows:
-        try:
-            result[key] = json.loads(value)
-        except json.JSONDecodeError:
-            result[key] = value
-            
-    return jsonify({"success": True, "data": result})
+    try:
+        data, revisions = g.auth_store.load(g.account["id"])
+        data = {key: value for key, value in data.items() if sync_key_allowed(key)}
+        revisions = {key: value for key, value in revisions.items() if sync_key_allowed(key)}
+    except Exception:
+        return unavailable()
+    return jsonify({"success": True, "data": data, "revisions": revisions})
 
 if __name__ == "__main__":
     app.run(port=5000, debug=True)

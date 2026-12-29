@@ -1,888 +1,267 @@
 import { useState, useEffect, useRef, useContext } from "react";
-import { generateContent } from "../../services/aiService";
-import { motion, AnimatePresence } from "framer-motion";
+import { generateContent, fetchGenerationStatus } from "../../services/aiService";
 import { PromptContext } from "../../context/PromptContext";
-import {
-  Send,
-  Paperclip,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Check,
-  Zap,
-  Sparkles
-} from "lucide-react";
+import { Send, Paperclip, ChevronDown, Sparkles, Square, RefreshCw, Zap } from "lucide-react";
+import { parseBulkInput } from "../../utils/bulkProcessor";
 
-import { parseBulkInput, processBulk } from "../../utils/bulkProcessor";
+const PROVIDERS = [
+  { id: "openai", name: "OpenAI" },
+  { id: "gemini", name: "Gemini" },
+  { id: "mistral", name: "Mistral" },
+];
+const field = "w-full rounded-lg px-3 py-2 bg-white dark:bg-zinc-900 border border-black/15 dark:border-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-500";
+const control = "rounded-lg px-3 py-2 min-h-10 inline-flex items-center justify-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-500 disabled:opacity-50 disabled:cursor-not-allowed";
+const initialPreferences = { tone: "", audience: "", keywords: "", length: "" };
 
 export default function PromptBox({
-  selectedType,
-  reuseParams,
-  chatId,
-  onClearType,
-  onSubmit,
-  onResult,
-  setActiveChatId,
-  isNewSession,
-  setIsNewSession,
-  onOpenVariations,
-  selectedVariation,
-  activeTemplate,
-  onRemoveTemplate,
-  disabled = false,   // ⭐ ADD THIS LINE
+  selectedType, reuseParams, chatId, onClearType, onSubmit, onResult,
+  setActiveChatId, isNewSession, setIsNewSession, selectedVariation,
+  activeTemplate, onRemoveTemplate, disabled = false, advancedMode = false,
 }) {
-  const fileInputRef = useRef(null);
-const [attachedFiles, setAttachedFiles] = useState([]);
-  const variationRef = useRef(null);
-  const inputRef = useRef(null);
-  const [variationOpen, setVariationOpen] = useState(false);
-const [variations, setVariations] = useState([]);
-const [variationMeta, setVariationMeta] = useState(null);
-const [loadingVariations, setLoadingVariations] = useState(false);
-
-  const [model, setModel] = useState("openai");
-  const [modelOpen, setModelOpen] = useState(false);
-
-  const [showOptions, setShowOptions] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [preferences, setPreferences] = useState(initialPreferences);
+  const [showOptions, setShowOptions] = useState(false);
+  const [model, setModel] = useState("openai");
+  const [status, setStatus] = useState(null);
+  const [checkingStatus, setCheckingStatus] = useState(true);
+  const [busy, setBusy] = useState(null);
+  const [notice, setNotice] = useState("");
+  const [retry, setRetry] = useState(false);
+  const [variations, setVariations] = useState([]);
+  const [variationMeta, setVariationMeta] = useState(null);
+  const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const requestRef = useRef(null);
+  const statusRequestRef = useRef(null);
   const isGeneral = selectedType === "General";
-  const {
-  setFinalPrompt,
-  editablePrompt,
-  hasCustomPrompt,
-  resetPromptPanel
-} = useContext(PromptContext);
-  const ACCEPTED_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "application/pdf",
-  "text/csv",
-  "application/zip",
-  "application/x-zip-compressed"
-];
-  const [tone, setTone] = useState("");
-  const [audience, setAudience] = useState("");
-  const [keywords, setKeywords] = useState("");
-  const [length, setLength] = useState("");
-  const resetPromptBox = () => {
-  setPrompt("");
-  setTone("");
-  setAudience("");
-  setKeywords("");
-  setLength("");
-  setShowOptions(false);
-  setVariationOpen(false);
-  setVariations([]);
-};
-  const handleTypeChange = () => {
-  resetPromptBox();
-  setPrompt(""); // remove template
+  const { setFinalPrompt, editablePrompt, hasCustomPrompt, resetPromptPanel } = useContext(PromptContext);
 
-
-  // important: clear session if user was in General bulk mode
-  setPrompt("");
-  setVariations([]);
-  setVariationOpen(false);
-
-  // go back to card selection
-  onClearType?.();
-};
-
-  const [loading, setLoading] = useState(false);
-  const handleKeyDown = (e) => {
-  if (disabled) return;
-
-  if (!isGeneral && e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    handleGenerate();
-  }
-};
-
-useEffect(() => {
-  const handleUploadShortcut = (e) => {
-    if (e.ctrlKey && e.key.toLowerCase() === "u") {
-      e.preventDefault();
-      fileInputRef.current?.click();
+  async function refreshStatus() {
+    statusRequestRef.current?.abort();
+    const controller = new AbortController();
+    statusRequestRef.current = controller;
+    setCheckingStatus(true);
+    const next = await fetchGenerationStatus(controller.signal);
+    if (controller.signal.aborted) return;
+    setStatus(next);
+    setCheckingStatus(false);
+    if (next?.ready) {
+      setModel(current => next.providers?.[current]?.configured
+        ? current
+        : PROVIDERS.find(p => next.providers?.[p.id]?.configured)?.id || current);
     }
-  };
-
-  window.addEventListener("keydown", handleUploadShortcut);
-  return () => window.removeEventListener("keydown", handleUploadShortcut);
-}, []);
-
-useEffect(() => {
-  // do NOT reset if template is being injected
-  if (reuseParams?.fromTemplate) return;
-
-  if (selectedType) {
-    resetPromptBox();
   }
-}, [selectedType]);
-
-
-    useEffect(() => {
-  if ((selectedType || reuseParams?.fromTemplate) && inputRef.current) {
-    inputRef.current.focus();
-  }
-}, [selectedType, reuseParams]);
-
+  useEffect(() => {
+    refreshStatus();
+    return () => {
+      statusRequestRef.current?.abort();
+      requestRef.current?.abort();
+    };
+  }, []);
+  useEffect(() => {
+    requestRef.current?.abort();
+  }, [chatId, selectedType]);
+  useEffect(() => {
+    if (!reuseParams?.fromTemplate) {
+      setPrompt("");
+      setPreferences(initialPreferences);
+      setShowOptions(false);
+      setNotice("");
+      setRetry(false);
+    }
+    setVariations([]);
+    if (selectedType) inputRef.current?.focus();
+  }, [selectedType]);
 
   useEffect(() => {
-  const close = () => setModelOpen(false);
-  window.addEventListener("click", close);
-  return () => window.removeEventListener("click", close);
-}, []);
-
-useEffect(() => {
-  const handleClickOutside = (e) => {
-    if (
-      variationRef.current &&
-      !variationRef.current.contains(e.target)
-    ) {
-      setVariationOpen(false);
-    }
-  };
-
-  if (variationOpen) {
-    document.addEventListener("mousedown", handleClickOutside);
-  }
-
-  return () => {
-    document.removeEventListener("mousedown", handleClickOutside);
-  };
-}, [variationOpen]);
-
-useEffect(() => {
-  return () => {
-    attachedFiles.forEach(f => {
-      if (f.preview) URL.revokeObjectURL(f.preview);
-    });
-  };
-}, [attachedFiles]);
-
-  /* ================= 🔁 REUSE FROM HISTORY ================= */
-  useEffect(() => {
-  if (!reuseParams) return;
-
-  // ⭐ TEMPLATE MODE
-  if (reuseParams.fromTemplate) {
+    if (!reuseParams) return;
     setPrompt(reuseParams.topic || "");
+    if (!reuseParams.fromTemplate) {
+      setPreferences({
+        tone: reuseParams.tone || "", audience: reuseParams.audience || "",
+        keywords: reuseParams.keywords || "", length: reuseParams.length || "",
+      });
+      setShowOptions(!isGeneral);
+    }
+  }, [reuseParams, isGeneral]);
 
-    // do NOT open options
-    setShowOptions(false);
+  useEffect(() => {
+    setVariations([]);
+    setVariationMeta(null);
+  }, [prompt, selectedType, preferences, model, activeTemplate]);
 
-    // focus cursor at end
-    setTimeout(() => {
-      if (inputRef.current) {
-        inputRef.current.focus();
-        inputRef.current.selectionStart = inputRef.current.value.length;
-      }
-    }, 50);
+  useEffect(() => {
+    if (!selectedType || hasCustomPrompt) return;
+    setFinalPrompt(`CONTENT TYPE: ${selectedType}\n\nUSER INPUT:\n${prompt || "[Enter a topic]"}\n\nTONE: ${preferences.tone || "Default"}\nAUDIENCE: ${preferences.audience || "General"}\nKEYWORDS: ${preferences.keywords || "None"}\nLENGTH: ${preferences.length || "Medium"}\n\n${activeTemplate ? "TEMPLATE:\n" + activeTemplate.structure : ""}`);
+  }, [prompt, preferences, selectedType, activeTemplate, hasCustomPrompt, setFinalPrompt]);
 
-    return;
+  const blocked = status?.ready === false;
+  const canGenerate = !disabled && !busy && !blocked && !!selectedType && !!prompt.trim();
+  const setPreference = (key, value) => setPreferences(prev => ({ ...prev, [key]: value }));
+
+  async function handleTextFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!/\.(txt|csv)$/i.test(file.name) || file.size > 100_000) {
+      setNotice("Choose a TXT or CSV file smaller than 100 KB. Image, PDF and ZIP analysis is not supported.");
+      return;
+    }
+    try {
+      const content = await file.text();
+      setPrompt(prev => [prev.trim(), content.trim()].filter(Boolean).join("\n\n"));
+      setNotice("Text imported into your prompt. Review it before generating.");
+      inputRef.current?.focus();
+    } catch {
+      setNotice("The file could not be read. Try copying its text into the prompt.");
+    }
   }
 
-  // ⭐ HISTORY REUSE MODE (old behavior)
-  setPrompt(reuseParams.topic || "");
-  setTone(reuseParams.tone || "Professional");
-  setAudience(reuseParams.audience || "");
-  setKeywords(reuseParams.keywords || "");
-  setLength(reuseParams.length || "Medium");
-
-  if (!isGeneral) setShowOptions(true);
-
-}, [reuseParams, isGeneral]);
-
-
-const handleFileUpload = async (e) => {
-  const files = Array.from(e.target.files);
-  if (!files.length) return;
-
-  const validFiles = [];
-
-  for (const file of files) {
-    if (!ACCEPTED_TYPES.includes(file.type)) {
-      alert(`Unsupported file: ${file.name}`);
-      continue;
-    }
-
-    // CSV → activate bulk mode automatically
-    if (file.type === "text/csv") {
-      const text = await file.text();
-      setPrompt(text);
-      setSelectedType?.("General"); // bulk processing
-      continue;
-    }
-
-    const isImage = file.type.startsWith("image/");
-
-validFiles.push({
-  id: Date.now() + Math.random(),
-  name: file.name,
-  size: (file.size / 1024).toFixed(1) + " KB",
-  file,
-  type: file.type,
-  preview: isImage ? URL.createObjectURL(file) : null
-});
-
-  }
-  e.target.value = null;
-  setAttachedFiles(prev => [...prev, ...validFiles]);
-};
-
-  /* ================= 🚀 GENERATE ================= */
-  /* ================= 🚀 GENERATE ================= */
-const handleGenerate = async () => {
-
-  if (disabled) return;   // ⭐ ABSOLUTE BLOCK
-
-  if (!prompt.trim() || !selectedType || loading) return;
-
-
-  // =========================
-  // ⭐ GENERAL BULK MODE
-  // =========================
-  if (isGeneral) {
-
-    const tasks = parseBulkInput(prompt);
-
-    if (tasks.length === 0) return;
-
-    setLoading(true);
-    setPrompt("");
-
-    await processBulk(
-      tasks,
-
-      // generator
-      async (task) => {
-
-        // 1️⃣ show user bubble (topic line)
-        onSubmit?.(task.topic, { type: task.detectedType });
-
-        // 2️⃣ show assistant loader bubble
-        onResult?.("");
-
-        // 3️⃣ call AI
+  async function handleGenerate(variationMode = false) {
+    if (!canGenerate || requestRef.current) return;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    setBusy(variationMode ? "variations" : "generation");
+    setNotice("");
+    setRetry(false);
+    setVariations([]);
+    const originalTopic = prompt.trim();
+    const tasks = isGeneral && !variationMode ? parseBulkInput(originalTopic) : [{ topic: originalTopic, detectedType: selectedType }];
+    let failed = false;
+    let remaining = tasks.map(t => t.topic);
+    try {
+      for (const task of tasks) {
+        if (controller.signal.aborted) break;
+        const type = task.detectedType || selectedType;
+        if (!variationMode) onSubmit?.(task.topic, { ...preferences, type });
         const result = await generateContent({
-          chatId: null, // each topic independent
-          type: task.detectedType,
-          topic: task.topic,
-          model,
+          chatId: isGeneral || isNewSession || variationMode ? null : chatId,
+          type, topic: task.topic, ...preferences, model,
+          manualPrompt: hasCustomPrompt ? editablePrompt : null,
+          selectedTemplate: activeTemplate?.structure || null,
+          lockedVariationHint: selectedVariation ? `Use this variation as inspiration:\n${selectedVariation}` : "",
+          variationMode,
+          signal: controller.signal,
+          persist: !variationMode,
         });
-
-        return result;
-      },
-
-      // after each generation
-      (item) => {
-        onResult?.(item.content || "Failed to generate content.", item.chatId, item.meta || { failed: !item.success });
-      }
-    );
-
-    setLoading(false);
-    return;
-  }
-
-  // =========================
-  // NORMAL MODE (UNCHANGED)
-  // =========================
-
-  const userPrompt = prompt.trim();
-  // Build real LLM prompt preview
-const previewPrompt = `
-CONTENT TYPE: ${selectedType}
-
-USER TOPIC:
-${userPrompt}
-
-TONE: ${tone || "Default"}
-AUDIENCE: ${audience || "General"}
-KEYWORDS: ${keywords || "None"}
-LENGTH: ${length || "Medium"}
-
-${activeTemplate ? `TEMPLATE:\n${activeTemplate.structure}` : ""}
-`;
-
-setFinalPrompt(previewPrompt);
-
-  onSubmit?.(userPrompt, {
-    tone,
-    audience,
-    keywords,
-    length,
-  });
-
-  setPrompt("");
-  setLoading(true);
-
-  try {
-    const finalUserPrompt = hasCustomPrompt
-  ? editablePrompt
-  : userPrompt;
-
-const result = await generateContent({
-  chatId: isNewSession ? null : chatId,
-  type: selectedType,
-  topic: userPrompt, // ALWAYS original textbox
-  manualPrompt: hasCustomPrompt ? editablePrompt : null,
-  tone,
-  audience,
-  keywords,
-  length,
-  model,
-  selectedTemplate: activeTemplate?.structure || null,
-  lockedVariationHint: selectedVariation
-    ? `Use this variation as inspiration:\n${selectedVariation}`
-    : "",
-});
-
-
-    onResult?.(
-      typeof result?.content === "string" && result.content.trim()
-        ? result.content
-        : "No content generated.",
-      result?.chatId,
-      { provider: result?.provider, model: result?.model, fallback: result?.fallback, failed: result?.failed }
-    );
-
-    if (isNewSession && result?.chatId) {
-      setActiveChatId(result.chatId);
-      setIsNewSession(false);
-    }
-
-  } catch (error) {
-    console.error("Generation error:", error);
-    onResult?.("Failed to generate content. Please try again.");
-  } finally {
-  setLoading(false);
-  setAttachedFiles([]);
-  setTone("");
-  setAudience("");
-  setKeywords("");
-  setLength("");
-  setShowOptions(false);
-
-  resetPromptPanel(); // ⭐ resets panel for next generation
-}
-
-};
-
-useEffect(() => {
-  if (!selectedType) return;
-
-  // Do NOT override user custom prompt
-  if (hasCustomPrompt) return;
-
-  const basePrompt = prompt || `[No topic yet — ${selectedType}]`;
-
-
-  const preview = `
-CONTENT TYPE: ${selectedType}
-
-USER INPUT:
-${basePrompt}
-
-TONE: ${tone || "Default"}
-AUDIENCE: ${audience || "General"}
-KEYWORDS: ${keywords || "None"}
-LENGTH: ${length || "Medium"}
-
-${activeTemplate ? `TEMPLATE:\n${activeTemplate.structure}` : ""}
-`;
-
-  setFinalPrompt(preview);
-
-}, [prompt, tone, audience, keywords, length, selectedType, activeTemplate]);
-
-
-  return (
-    <div className="w-full">
-      <div
-        className="
-          bg-gray-200/85 dark:bg-zinc-900/80
-          backdrop-blur-xl
-          border border-black/10 dark:border-white/10
-          rounded-2xl
-          shadow-[0_20px_50px_rgba(0,0,0,0.25)]
-          p-6
-        "
-      >
-        {/* ================= PROMPT INPUT ================= */}
-        <textarea
-  ref={inputRef}
-  rows={2}
-  value={prompt}
-  disabled={disabled}
-  onChange={(e) => setPrompt(e.target.value)}
-  onKeyDown={handleKeyDown}
-  placeholder={
-    isGeneral
-      ? "Enter multiple topics (one topic per line)"
-      : selectedType
-      ? `What should this ${selectedType} be about?`
-      : "Choose a content type to get started..."
-  }
-
-  className="
-    w-full resize-none
-    bg-transparent
-    text-gray-900 dark:text-white
-    placeholder-gray-500 dark:placeholder-white/40
-    focus:outline-none
-    text-lg
-  "
-/>
-
-{/* ================= ATTACHMENT PREVIEW ================= */}
-{attachedFiles.length > 0 && (
-  <div className="mt-3 flex flex-wrap gap-2">
-
-    {attachedFiles.map((file) => {
-
-      const isImage = file.type?.startsWith("image/");
-      const isPdf = file.type === "application/pdf";
-      const isZip = file.type.includes("zip");
-      const isCsv = file.type === "text/csv";
-
-      return (
-        <div
-          key={file.id}
-          className="
-            relative group
-            w-20 h-20
-            rounded-xl
-            overflow-hidden
-            border border-black/10 dark:border-white/10
-            bg-white dark:bg-zinc-900
-            flex items-center justify-center
-            shadow-sm
-          "
-        >
-
-          {/* IMAGE PREVIEW */}
-          {isImage && (
-            <img
-              src={file.preview}
-              alt={file.name}
-              className="w-full h-full object-cover"
-            />
-          )}
-
-          {/* PDF */}
-          {isPdf && (
-            <div className="text-center text-xs px-2">
-              📄
-              <p className="truncate">{file.name}</p>
-            </div>
-          )}
-
-          {/* ZIP */}
-          {isZip && (
-            <div className="text-center text-xs px-2">
-              🗜️
-              <p className="truncate">{file.name}</p>
-            </div>
-          )}
-
-          {/* CSV */}
-          {isCsv && (
-            <div className="text-center text-xs px-2">
-              📊
-              <p className="truncate">{file.name}</p>
-            </div>
-          )}
-
-          {/* REMOVE BUTTON */}
-          <button
-            onClick={() =>
-              setAttachedFiles(prev => prev.filter(f => f.id !== file.id))
+        if (result.failed || result.cancelled) failed = true;
+        const meta = { provider: result.provider, model: result.model, fallback: result.fallback, failed: result.failed, cancelled: result.cancelled };
+        if (variationMode) {
+          if (!failed) {
+            const parts = result.content.split(/===\s*VARIATION\s*[A-Z]\s*===/i).map(v => v.trim()).filter(Boolean);
+            if (parts.length > 1) {
+              setVariations(parts);
+              setVariationMeta(meta);
+            } else {
+              failed = true;
+              setNotice("The provider did not return separate variations. Try again.");
             }
-            className="
-              absolute top-1 right-1
-              w-5 h-5 rounded-full
-              bg-black/70 text-white
-              text-xs
-              opacity-0 group-hover:opacity-100
-              transition
-            "
-          >
-            ×
-          </button>
-
-        </div>
-      );
-    })}
-  </div>
-)}
-
-
-
-{activeTemplate && (
-  <motion.div
-    initial={{ opacity: 0, y: 8 }}
-    animate={{ opacity: 1, y: 0 }}
-    className="
-      mt-3 flex items-center justify-between
-      px-4 py-2 rounded-xl
-      bg-gradient-to-r from-purple-600/20 to-indigo-500/20
-      border border-purple-400/40
-      backdrop-blur
-    "
-  >
-    <div className="flex items-center gap-2">
-      <Sparkles size={16} className="text-purple-400"/>
-      <div>
-        <p className="text-sm font-medium text-purple-300">
-          {activeTemplate.title}
-        </p>
-        <p className="text-xs text-white/50">
-          Template applied to AI generation
-        </p>
-      </div>
-    </div>
-
-    <div className="flex gap-2">
-  <button
-    onClick={onRemoveTemplate}
-    className="text-xs px-2 py-1 rounded-lg bg-white/10 hover:bg-red-500/30 transition"
-  >
-    Remove
-  </button>
-
-  <button
-    onClick={() => window.dispatchEvent(new Event("openTemplates"))}
-    className="text-xs px-2 py-1 rounded-lg bg-white/10 hover:bg-purple-500/30 transition"
-  >
-    Change
-  </button>
-</div>
-
-  </motion.div>
-)}
-
-        {/* ================= TYPE + OPTIONS ================= */}
-        {/* ================= CONTENT TYPE CHIP ================= */}
-{selectedType && (
-  <div className="flex items-center justify-between mt-4">
-
-    {/* TYPE CHIP (works for General too) */}
-    <button
-      onClick={handleTypeChange}
-      title="Change content type"
-      className="
-        group flex items-center gap-2
-        px-4 py-1.5 text-sm font-medium rounded-full
-        bg-purple-600/15 text-purple-600
-        dark:bg-purple-600/20 dark:text-purple-300
-        hover:bg-purple-600 hover:text-white
-        transition-all duration-200
-      "
-    >
-      <span>{selectedType}</span>
-    </button>
-
-    {/* OPTIONS BUTTON — ONLY NON GENERAL */}
-    {!isGeneral && (
-      <button
-        onClick={() => setShowOptions(!showOptions)}
-        className="flex items-center gap-2 text-sm text-purple-600 dark:text-purple-400"
-      >
-        {showOptions ? "Hide options" : "Show options"}
-        {showOptions ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-      </button>
-    )}
-  </div>
-)}
-
-
-        {/* ================= OPTIONS ================= */}
-        {showOptions && selectedType && !isGeneral && (
-          <div className="mt-5 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Tone */}
-              <div>
-                <label className="text-xs text-gray-500 dark:text-white/50">
-                  Tone
-                </label>
-                <select
-                  value={tone}
-                  onChange={(e) => setTone(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-zinc-900 border"
-                >
-                  <option>Select Tone</option>
-                  <option>Professional</option>
-                  <option>Casual</option>
-                  <option>Friendly</option>
-                  <option>Persuasive</option>
-                </select>
-              </div>
-            
-              {/* Audience */}
-              <div>
-                <label className="text-xs text-gray-500 dark:text-white/50">
-                  Audience
-                </label>
-                <input
-                  value={audience}
-                  onChange={(e) => setAudience(e.target.value)}
-                  placeholder="e.g. Students, CEOs"
-                  className="w-full px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-zinc-900 border"
-                />
-              </div>
-
-              {/* Keywords */}
-              <div>
-                <label className="text-xs text-gray-500 dark:text-white/50">
-                  Keywords
-                </label>
-                <input
-                  value={keywords}
-                  onChange={(e) => setKeywords(e.target.value)}
-                  placeholder="Comma separated"
-                  className="w-full px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-zinc-900 border"
-                />
-              </div>
-            </div>
-
-            {/* Length */}
-            <div>
-              <label className="text-xs text-gray-500 dark:text-white/50">
-                Content Length
-              </label>
-              <select
-                value={length}
-                onChange={(e) => setLength(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-zinc-900 border"
-              >
-                <option>Choose length</option>
-                <option value="Short">Short</option>
-                <option value="Medium">Medium</option>
-                <option value="Long">Long</option>
-              </select>
-            </div>
-          </div>
-          
-        )}
-
-        {/* ================= FOOTER ================= */}
-        {/* ================= FOOTER ================= */}
-<div className="flex items-center justify-between mt-6">
-
-  {/* LEFT: ATTACH */}
-<div className="flex items-center gap-4">
-
-  {/* HIDDEN FILE INPUT */}
-  <input
-    ref={fileInputRef}
-    type="file"
-    multiple
-    accept=".png,.jpg,.jpeg,.webp,.pdf,.csv,.zip"
-    onChange={handleFileUpload}
-    className="hidden"
-  />
-
-  {/* ATTACH BUTTON */}
-  <button
-    onClick={() => fileInputRef.current?.click()}
-    className="
-      flex items-center gap-2
-      px-3 py-2 rounded-xl
-      text-purple-600 dark:text-purple-400
-      transition
-    "
-  >
-    <Paperclip size={18} />
-    Attach
-  </button>
-
-</div>
-
-
-
-
-  {/* RIGHT: MODEL + SEND */}
-  <div className="relative flex items-center gap-3">
-
-  {/* ⚡ VARIATION BUTTON */}
-  <button
-    type="button"
-    onClick={async (e) => {
-      e.stopPropagation();
-      if (!prompt.trim() || !selectedType) return;
-
-      setVariationOpen(prev => !prev);
-
-      if (variations.length === 0) {
-        setLoadingVariations(true);
-
-        const result = await generateContent({
-          chatId: null,
-          type: selectedType,
-          topic: prompt,
-          tone,
-          audience,
-          keywords,
-          length,
-          model,
-          variationMode: true,
-        });
-
-        const parts =
-          typeof result?.content === "string"
-            ? result.content
-                .split(/===\s*VARIATION\s*[A-Z]\s*===/i)
-                .map(v => v.trim())
-                .filter(v => v.length > 40)
-            : [];
-
-        setVariations(parts);
-        setVariationMeta({ provider: result.provider, model: result.model, fallback: result.fallback, failed: result.failed });
-        setLoadingVariations(false);
+          }
+        } else {
+          onResult?.(result.content, result.chatId, meta);
+          if (!failed && !isGeneral && isNewSession && result.chatId) {
+            setActiveChatId?.(result.chatId);
+            setIsNewSession?.(false);
+          }
+        }
+        if (failed) {
+          if (result.failed || result.cancelled) setNotice(result.cancelled ? "Stopped waiting. Your prompt is retained." : result.content);
+          setRetry(true);
+          break;
+        }
+        remaining.shift();
       }
-    }}
-    className="p-2 rounded-full bg-yellow-400/20 text-yellow-500 hover:bg-yellow-400 hover:text-black transition"
-  >
-    <Zap size={18} />
-  </button>
+      if (controller.signal.aborted) {
+        failed = true;
+        setNotice("Stopped waiting. Your unfinished prompt is retained.");
+        setRetry(true);
+      }
+      if (!variationMode && !failed) {
+        setPrompt("");
+        resetPromptPanel();
+      } else if (isGeneral && !variationMode && remaining.length) {
+        setPrompt(remaining.join("\n"));
+      }
+    } catch {
+      setNotice("Something went wrong. Your prompt is retained; please retry.");
+      setRetry(true);
+    } finally {
+      if (requestRef.current === controller) requestRef.current = null;
+      setBusy(null);
+    }
+  }
 
-  {/* ✅ VARIATION DROPDOWN */}
-  <AnimatePresence>
-    {variationOpen && (
-      <motion.div
-        ref={variationRef}
-        onClick={(e) => e.stopPropagation()}
-        initial={{ opacity: 0, y: 8, scale: 0.95 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 8, scale: 0.95 }}
-        transition={{ duration: 0.2 }}
-        className="
-          absolute bottom-12 right-0
-          w-80 max-h-72 overflow-y-auto
-          rounded-xl
-          bg-white dark:bg-[#0b0c10]
-          border border-black/10 dark:border-white/10
-          shadow-2xl z-50
-        "
-      >
-        {loadingVariations ? (
-          <p className="text-center text-sm py-6 opacity-60">
-            Generating variations…
-          </p>
-        ) : variations.length === 0 ? (
-          <p className="text-center text-sm py-6 opacity-60">
-            No variations found
-          </p>
-        ) : (
-          variations.map((v, i) => (
-            <button
-              key={i}
-              onClick={() => {
-                onResult?.(v, null, variationMeta);
-                setVariationOpen(false);
-              }}
-              className="w-full text-left px-4 py-3 text-sm hover:bg-purple-600/10 border-b last:border-none"
-            >
-              {v.slice(0, 120)}…
-            </button>
-          ))
-        )}
-      </motion.div>
-    )}
-  </AnimatePresence>
-
-    {/* MODEL SELECTOR */}
-    <div className="relative">
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          setModelOpen(!modelOpen);
-        }}
-        className="
-          flex items-center gap-2
-          px-3 py-1.5
-          rounded-lg
-          text-xs font-medium
-          text-gray-600 dark:text-gray-300
-          bg-black/5 dark:bg-white/5
-          hover:bg-purple-600/10
-          transition
-        "
-      >
-        <Cpu size={14} className="text-purple-500" />
-        {model === "openai"
-          ? "OpenAI"
-          : model === "gemini"
-          ? "Gemini"
-          : "Mistral"}
-      </button>
-
-      {/* DROPDOWN */}
-      <AnimatePresence>
-        {modelOpen && (
-          <motion.div
-            onClick={(e) => e.stopPropagation()}
-            initial={{ opacity: 0, y: 8, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.95 }}
-            transition={{ duration: 0.2 }}
-            className="
-              absolute bottom-12 right-0
-              w-44 rounded-xl
-              bg-white dark:bg-[#0b0c10]
-              border border-black/10 dark:border-white/10
-              shadow-2xl overflow-hidden z-50
-            "
-          >
-            {[
-              { id: "openai", label: "OpenAI", sub: "GPT" },
-              { id: "gemini", label: "Gemini", sub: "Flash-Lite" },
-              { id: "mistral", label: "Mistral", sub: "HuggingFace" },
-            ].map((item) => (
-              <button
-                key={item.id}
-                onClick={() => {
-                  setModel(item.id);
-                  setModelOpen(false);
-                }}
-                className="
-                  w-full px-4 py-3 text-left
-                  flex items-center justify-between
-                  hover:bg-purple-600/10 transition
-                "
-              >
-                <div>
-                  <p className="text-sm font-medium">{item.label}</p>
-                  <p className="text-xs opacity-60">{item.sub}</p>
-                </div>
-                {model === item.id && (
-                  <Check size={16} className="text-purple-600" />
-                )}
-              </button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-
-    {/* SEND BUTTON */}
-    <button
-  onClick={handleGenerate}
-  disabled={loading || !selectedType || !prompt.trim() || disabled}
-  className="
-    bg-purple-600 p-3 rounded-full text-white
-    hover:scale-110 transition
-    disabled:opacity-40 disabled:cursor-not-allowed
-  "
->
-  <Send size={18} />
-</button>
-
-
-  </div>
+  const providerLabel = status?.providers?.[model]?.configured ? "Configured" : status ? "Not configured" : "Not verified";
+  return (
+    <section className="w-full min-w-0 rounded-2xl bg-gray-100/90 dark:bg-zinc-900/90 p-3 sm:p-5" aria-label="Content composer">
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+        <label htmlFor="composer-topic" className="text-sm font-semibold">{isGeneral ? "Topics" : "Your prompt"}</label>
+        {selectedType && <button type="button" disabled={!!busy} onClick={onClearType} title="Change content type" className={control + " text-xs bg-purple-500/10 text-purple-700 dark:text-purple-300"}>
+          {selectedType} <ChevronDown size={14} aria-hidden="true" />
+        </button>}
       </div>
-    </div>
-    </div>
+      <textarea id="composer-topic" ref={inputRef} value={prompt} rows={4}
+        onChange={e => { setPrompt(e.target.value); setRetry(false); }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Escape" && busy) requestRef.current?.abort();
+          if (e.key === "Enter" && !e.shiftKey && (!isGeneral || e.ctrlKey || e.metaKey) && selectedType) {
+            e.preventDefault();
+            handleGenerate();
+          }
+        }}
+        disabled={disabled || !!busy || !selectedType}
+        placeholder={isGeneral ? "Enter one topic per line" : selectedType ? `What should your ${selectedType} be about? Example: announce a new project to my network.` : "Choose a content type above to start"}
+        aria-describedby="composer-help composer-status"
+        className={field + " resize-y min-h-24 text-base leading-relaxed placeholder:text-gray-500 dark:placeholder:text-gray-400"}
+      />
+      <div id="composer-help" className="flex justify-between gap-2 flex-wrap text-xs text-gray-600 dark:text-gray-400 mt-1">
+        <span>{isGeneral ? "Ctrl/⌘ + Enter to generate" : "Enter to generate · Shift + Enter for a new line"}</span>
+        <span>{prompt.length.toLocaleString()} characters</span>
+      </div>
+      {activeTemplate && <div className="mt-3 flex items-center gap-2 flex-wrap text-sm rounded-xl bg-purple-500/10 p-3">
+        <Sparkles size={16} aria-hidden="true"/><span className="flex-1 font-medium">{activeTemplate.title}</span>
+        <button type="button" disabled={!!busy} onClick={onRemoveTemplate} className={control}>Remove</button>
+        <button type="button" disabled={!!busy} onClick={() => window.dispatchEvent(new Event("openTemplates"))} className={control}>Change</button>
+      </div>}
+      {selectedType && !isGeneral && <div className="mt-3">
+        <button type="button" disabled={!!busy} aria-expanded={showOptions} aria-controls="composer-preferences"
+          onClick={() => setShowOptions(v => !v)} className={control + " text-sm text-purple-700 dark:text-purple-300"}>
+          {showOptions ? "Hide writing preferences" : "Writing preferences (optional)"} <ChevronDown size={16} aria-hidden="true" className={showOptions ? "rotate-180" : ""}/>
+        </button>
+        {showOptions && <fieldset id="composer-preferences" disabled={!!busy} className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <legend className="sr-only">Writing preferences</legend>
+          <label className="text-xs space-y-1">Tone<select value={preferences.tone} onChange={e => setPreference("tone", e.target.value)} className={field}><option value="">Use profile default</option>{["Professional","Casual","Friendly","Persuasive"].map(v => <option key={v}>{v}</option>)}</select></label>
+          <label className="text-xs space-y-1">Audience<input value={preferences.audience} onChange={e => setPreference("audience", e.target.value)} placeholder="e.g. students" className={field}/></label>
+          <label className="text-xs space-y-1">Keywords<input value={preferences.keywords} onChange={e => setPreference("keywords", e.target.value)} placeholder="Comma separated" className={field}/></label>
+          <label className="text-xs space-y-1">Length<select value={preferences.length} onChange={e => setPreference("length", e.target.value)} className={field}><option value="">Default</option>{["Short","Medium","Long"].map(v => <option key={v}>{v}</option>)}</select></label>
+        </fieldset>}
+      </div>}
+      <div id="composer-status" className="mt-3 p-3 rounded-xl bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/10">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <p role="status" className="text-xs">{checkingStatus ? "Checking AI availability…" : blocked ? (status?.reason || "AI generation unavailable. Please try again later.") : status ? "AI configured · provider availability may vary" : "AI availability could not be verified."}</p>
+          <button type="button" disabled={checkingStatus || !!busy} onClick={refreshStatus} aria-label="Refresh AI availability" className={control + " text-xs"}><RefreshCw size={14} aria-hidden="true"/> Refresh</button>
+        </div>
+        <label className="text-xs inline-flex flex-wrap items-center gap-2">Preferred AI
+          <select value={model} disabled={!!busy} onChange={e => setModel(e.target.value)} className={field + " !w-auto"}>
+            {PROVIDERS.map(p => <option key={p.id} value={p.id} disabled={status && !status.providers?.[p.id]?.configured}>{p.name}{status ? status.providers?.[p.id]?.configured ? " · configured" : " · unavailable" : ""}</option>)}
+          </select>
+          <span>{providerLabel}</span>
+        </label>
+        <p className="text-xs mt-2 text-gray-600 dark:text-gray-400">If the preferred provider fails, the server may try another configured provider. The response identifies which generated it.</p>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <input ref={fileInputRef} type="file" accept=".txt,.csv" onChange={handleTextFile} className="hidden"/>
+        <button type="button" disabled={!!busy || disabled || !selectedType} onClick={() => fileInputRef.current?.click()} title="Import TXT or CSV into your prompt" className={control + " text-sm text-purple-700 dark:text-purple-300"}><Paperclip size={16} aria-hidden="true"/> Import text</button>
+        {advancedMode && !isGeneral && <button type="button" disabled={!canGenerate} onClick={() => handleGenerate(true)} className={control + " text-sm bg-amber-500/10 text-amber-800 dark:text-amber-300"}><Zap size={16} aria-hidden="true"/> Variations</button>}
+        {busy ? <button type="button" onClick={() => requestRef.current?.abort()} className={control + " ml-auto bg-gray-200 dark:bg-zinc-700"}><Square size={14} aria-hidden="true"/> Stop waiting</button> :
+        <button type="button" onClick={() => handleGenerate()} disabled={!canGenerate} className={control + " ml-auto bg-purple-600 text-white hover:bg-purple-700 font-medium"}><Send size={16} aria-hidden="true"/> {retry ? "Retry" : "Generate"}</button>}
+      </div>
+      {busy && <p role="status" className="mt-3 text-sm flex items-center gap-2"><span className="w-4 h-4 rounded-full border-2 border-purple-500 border-t-transparent motion-safe:animate-spin" aria-hidden="true"/> {busy === "variations" ? "Generating variations…" : "Waiting for an AI response…"}</p>}
+      {notice && <p role="status" className="mt-3 text-sm rounded-lg bg-amber-500/10 p-3">{notice}</p>}
+      {variations.length > 0 && <div className="mt-3 grid gap-2" aria-label="Generated variations">
+        {variations.map((v,i) => <button key={i} type="button" onClick={() => { onSubmit?.(prompt.trim(), preferences); onResult?.(v, null, variationMeta); setVariations([]); }} className="text-left rounded-xl border border-purple-500/30 p-3 hover:bg-purple-500/10"><span className="block font-semibold text-sm mb-1">Variation {i+1}</span><span className="text-sm whitespace-pre-wrap break-words">{v}</span></button>)}
+      </div>}
+    </section>
   );
 }

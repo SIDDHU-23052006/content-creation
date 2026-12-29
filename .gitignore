@@ -30,3 +30,6 @@ Thumbs.db
 venv/
 __pycache__/
 *.pyc
+
+# Private local development account database
+private-dev.sqlite*

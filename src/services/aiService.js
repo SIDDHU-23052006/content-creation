@@ -1,3 +1,4 @@
+import { workspaceStorage, getWorkspaceSession } from "./workspaceStorage.js";
 import { templates } from "../utils/templates";
 import { postProcess } from "../utils/postProcessor";
 import { validateContent } from "../utils/validator";
@@ -29,7 +30,7 @@ ${basePrompt}
 
 function getFeedback() {
   try {
-    return JSON.parse(localStorage.getItem("ai_feedback")) || {};
+    return JSON.parse(workspaceStorage.getItem("ai_feedback")) || {};
   } catch {
     return {};
   }
@@ -38,7 +39,7 @@ function getFeedback() {
 /* ================= GET USER PROFILE ================= */
 function getProfile() {
   try {
-    const stored = localStorage.getItem("userProfile");
+    const stored = workspaceStorage.getItem("userProfile");
 
     if (!stored) {
       return {
@@ -107,19 +108,51 @@ Return ONLY the final content in ${profile.language}.
   return `${template.system}\n${personalizationBlock}\n${prompt}`;
 }
 
-async function generateWithFallback(prompt, preferredModel = "openai") {
-  const res = await fetch("/api/generate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, model: preferredModel }),
-    signal: AbortSignal.timeout(35000),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || typeof data.content !== "string" || !data.content.trim()) {
-    const message = typeof data.error === "string" ? data.error : "AI generation is temporarily unavailable.";
-    throw new Error(message);
+export async function fetchGenerationStatus(signal) {
+  if (getWorkspaceSession().mode === "demo") return {ready:false,reason:"Demo uses labelled sample drafts. Sign in for live generation.",providers:{openai:{configured:false},gemini:{configured:false},mistral:{configured:false}}};
+  try {
+    const res = await fetch("/api/generation-status", { signal, cache: "no-store" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data.ready === "boolean" && data.providers ? data : null;
+  } catch {
+    return null;
   }
-  return data;
+}
+
+async function generateWithFallback(prompt, preferredModel = "openai", signal) {
+  if (getWorkspaceSession().mode === "demo") throw new Error("Create a secure account for live AI generation.");
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, 65000);
+  try {
+    const res = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, model: preferredModel }),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || typeof data.content !== "string" || !data.content.trim()) {
+      if (res.status === 401 || res.status === 403) throw new Error("Please sign in again to generate content.");
+      if (res.status === 429) throw new Error("AI usage limit reached. Please retry later.");
+      throw new Error(res.status === 503
+        ? "AI generation is currently unavailable. Check provider availability and try again."
+        : "AI could not generate content. Your prompt is retained; please retry.");
+    }
+    if (signal?.aborted) throw new Error("Stopped waiting.");
+    if (data.demo === true || data.sample === true) throw new Error("Sample output is not generated AI content.");
+    return data;
+  } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) throw new Error("The AI response timed out. Please retry.");
+    if (error instanceof TypeError) throw new Error("Unable to reach the AI service. Please check your connection and retry.");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
 }
 
 export async function generateGeneralBulk({
@@ -161,11 +194,14 @@ export async function generateContent({
   selectedTemplate = null,
   variationMode = false,
   lockedVariationHint = "",
-  manualPrompt = null, // ⭐ NEW (Prompt Panel Edited Prompt)
+  manualPrompt = null,
+  signal,
+  persist = true,
 })
 
  {
 
+  const startingSession = getWorkspaceSession();
   try {
     const profile = getProfile();
     const feedback = getFeedback();
@@ -182,7 +218,7 @@ Continue with a similar tone and structure that the user prefers.
 `;
 
     /* ================= ENSURE CHAT EXISTS ================= */
-const activeChatId = chatId || createChatIfNotExists(null, topic);
+
 
 
 
@@ -242,30 +278,10 @@ Do not include English unless the selected language is English.
 `;
 
 
-    /* ================= SAVE USER MESSAGE (WITH META 🔥) ================= */
-    saveChatMessage({
-  chatId: activeChatId,
-  role: "user",
-  content: topic,
-meta: {
-  type,
-  tone,
-  audience,
-  keywords,
-  length,
-  edited: !!manualPrompt
-},
-
-
-    });
-
-/* ================= AI PROVIDER CALLS ================= */
-const { content: rawContent, provider, model: actualModel, fallback } = await generateWithFallback(finalPrompt, model);
-
-
-if (!rawContent.trim()) {
-  throw new Error("Empty AI response");
-}
+    const { content: rawContent, provider, model: actualModel, fallback } = await generateWithFallback(finalPrompt, model, signal);
+    if (getWorkspaceSession().mode !== startingSession.mode || getWorkspaceSession().user?.id !== startingSession.user?.id) throw new Error("Workspace changed. Generation was not saved.");
+    if (signal?.aborted) throw new Error("Stopped waiting.");
+    if (!rawContent.trim()) throw new Error("Empty AI response");
 
     /* ================= POST PROCESS ================= */
     const content = postProcess(type, rawContent);
@@ -273,6 +289,12 @@ if (!rawContent.trim()) {
 
     const issues = validateContent(type, content);
 
+    const activeChatId = persist ? (chatId || createChatIfNotExists(null, topic)) : null;
+    if (persist) {
+    saveChatMessage({
+      chatId: activeChatId, role: "user", content: topic,
+      meta: { type, tone, audience, keywords, length, edited: !!manualPrompt },
+    });
     /* ================= SAVE AI MESSAGE ================= */
     saveChatMessage({
       chatId: activeChatId,
@@ -288,6 +310,7 @@ trackGeneration(type);
     if (!chatId) {
   updateChatTitle(activeChatId, topic);
 }
+    }
 
     return {
       content,
@@ -298,7 +321,12 @@ trackGeneration(type);
       fallback,
     };
   } catch (error) {
-    console.warn("AI generation unavailable");
+    if (signal?.aborted) return {
+      content: "Stopped waiting. Your prompt is retained.",
+      failed: true,
+      cancelled: true,
+      chatId,
+    };
 
     return {
       content:

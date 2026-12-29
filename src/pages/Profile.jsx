@@ -1,3 +1,4 @@
+import { workspaceStorage } from "../services/workspaceStorage.js";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { getProfile, saveProfile } from "../utils/profileStorage";
@@ -25,7 +26,7 @@ const tones = [
 
 /* ================= HEATMAP HELPERS ================= */
 const getUsageData = (year) => {
-  const raw = localStorage.getItem(`ai_usage_${year}`);
+  const raw = workspaceStorage.getItem(`ai_usage_${year}`);
   return raw ? JSON.parse(raw) : {};
 };
 
@@ -81,8 +82,8 @@ const generateCalendar = (year) => {
 const ensureUsageExists = () => {
   const year = new Date().getFullYear();
   const key = `ai_usage_${year}`;
-  if (!localStorage.getItem(key)) {
-    localStorage.setItem(key, JSON.stringify({}));
+  if (!workspaceStorage.getItem(key)) {
+    workspaceStorage.setItem(key, JSON.stringify({}));
   }
 };
 
@@ -177,7 +178,7 @@ useEffect(() => {
     }
   } catch (e) {
     console.warn("Profile corrupted. Resetting.");
-    localStorage.removeItem("userProfile");
+    workspaceStorage.removeItem("userProfile");
   }
 }, []);
 
