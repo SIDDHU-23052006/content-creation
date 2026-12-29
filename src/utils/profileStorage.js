@@ -1,3 +1,4 @@
+import { workspaceStorage } from "../services/workspaceStorage.js";
 const PROFILE_KEY = "userProfile";
 
 /* ================= DEFAULT PROFILE ================= */
@@ -14,7 +15,7 @@ function defaultProfile() {
 /* ================= GET PROFILE ================= */
 export function getProfile() {
   try {
-    const stored = localStorage.getItem(PROFILE_KEY);
+    const stored = workspaceStorage.getItem(PROFILE_KEY);
 
     // no profile yet
     if (!stored) return defaultProfile();
@@ -47,10 +48,10 @@ export function saveProfile(profile) {
     avatar: profile.avatar || "",
   };
 
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(cleanProfile));
+  workspaceStorage.setItem(PROFILE_KEY, JSON.stringify(cleanProfile));
 }
 
 /* ================= CLEAR PROFILE (optional helper) ================= */
 export function clearProfile() {
-  localStorage.removeItem(PROFILE_KEY);
+  workspaceStorage.removeItem(PROFILE_KEY);
 }

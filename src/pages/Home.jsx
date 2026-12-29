@@ -1,3 +1,6 @@
+import WorkspaceStatus from "../components/WorkspaceStatus";
+import { useParams } from "react-router-dom";
+import { workspaceStorage } from "../services/workspaceStorage.js";
 import { safeEditorHtml } from "../utils/safeHtml";
 import { useNavigate } from "react-router-dom";
 import { useState, useEffect, useContext, useRef } from "react";
@@ -20,7 +23,6 @@ import ABTestPanel from "../components/advanced/ABTestPanel";
 import { ABContext } from "../context/ABContext";
 import ABLoader from "../components/advanced/ABLoader";
 import { createChatFromAB } from "../utils/historyStorage";
-import { streamText } from "../utils/streamRenderer";
 
 import {
   ChevronLeft,
@@ -115,6 +117,7 @@ const chooseWinner = (winner) => {
 
   const chosenText =
     winner === "A" ? abData.resultA : abData.resultB;
+  if ((winner === "A" ? abData.metaA : abData.metaB)?.failed) return;
 
   /* ⭐ CREATE REAL CHAT SESSION */
   const newChatId = createChatFromAB({
@@ -165,11 +168,11 @@ const [batchProgress, setBatchProgress] = useState(0);
 const [batchRunning, setBatchRunning] = useState(false);
 
   const [selectedType, setSelectedType] = useState(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
   const [user, setUser] = useState({ username: "Guest" });
 
   useEffect(() => {
-    const savedUser = localStorage.getItem("user");
+    const savedUser = workspaceStorage.getItem("user");
     if (savedUser) {
       setUser(JSON.parse(savedUser));
     }
@@ -184,10 +187,10 @@ const [isStreaming, setIsStreaming] = useState(false);
 
   const [copiedIndex, setCopiedIndex] = useState(null);
 const [feedback, setFeedback] = useState(() => {
-  return JSON.parse(localStorage.getItem("ai_feedback")) || {};
+  return JSON.parse(workspaceStorage.getItem("ai_feedback")) || {};
 });
 const navigate = useNavigate();
-const [checkingAuth, setCheckingAuth] = useState(true);
+const {chatId:routeChatId}=useParams();
 
 const [feedbackAnim, setFeedbackAnim] = useState({});
 
@@ -197,10 +200,7 @@ const [isNewSession, setIsNewSession] = useState(true);
   const hasMessages = messages.length > 0 && !abData;
 /* ================= DYNAMIC LOADING ================= */
 const LOADING_STEPS = [
-  { text: "Analyzing your prompt…", type: "spinner" },
-  { text: "Thinking creatively…", type: "dots" },
-  { text: "Structuring response…", type: "bar" },
-  { text: "Finalizing output…", type: "pulse" },
+  { text: "Waiting for AI response…", type: "spinner" },
 ];
 const [showSuccessToast, setShowSuccessToast] = useState(false);
 const [activeTemplate, setActiveTemplate] = useState(null);
@@ -234,6 +234,7 @@ function handleSelectChat(chatId) {
       content: m.content,
       meta: m.meta || null,
       id: m.messageId, // ⭐ IMPORTANT (editor needs this)
+      editorVersions: m.editorVersions,
       editedAt: m.editedAt || null,
     }))
   );
@@ -242,6 +243,9 @@ function handleSelectChat(chatId) {
   setReuseParams(null);
 }
 
+useEffect(() => {
+  if (routeChatId) handleSelectChat(routeChatId);
+}, [routeChatId]);
 /* ================= KEYBOARD SHORTCUTS (FIXED POSITION) ================= */
 useKeyboardShortcuts({
   newChat: () => handleSelectChat(null),
@@ -267,18 +271,7 @@ useKeyboardShortcuts({
 
   /* ================= THEME ================= */
 
-useEffect(() => {
-  const user = localStorage.getItem("user");
 
-  // simulate auth check delay (UX polish)
-  setTimeout(() => {
-    if (!user) {
-      navigate("/sign", { replace: true });
-    } else {
-      setCheckingAuth(false);
-    }
-  }, 800);
-}, []);
 
 
 
@@ -372,7 +365,7 @@ useEffect(() => {
     key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
 
   const recordFeedback = (messageId, type, meta) => {
-  const stored = JSON.parse(localStorage.getItem("ai_feedback")) || {};
+  const stored = JSON.parse(workspaceStorage.getItem("ai_feedback")) || {};
 
   stored[messageId] = {
     type, // "up" | "down"
@@ -380,30 +373,19 @@ useEffect(() => {
     timestamp: Date.now(),
   };
 
-  localStorage.setItem("ai_feedback", JSON.stringify(stored));
+  workspaceStorage.setItem("ai_feedback", JSON.stringify(stored));
   setFeedback(stored);
 };
-if (checkingAuth) {
-  return (
-    <div className="h-screen w-full flex flex-col items-center justify-center bg-[#0b0b14] text-white">
-      <div className="flex gap-2 mb-4">
-        <span className="w-3 h-3 bg-purple-500 rounded-full animate-bounce" />
-        <span className="w-3 h-3 bg-purple-500 rounded-full animate-bounce delay-150" />
-        <span className="w-3 h-3 bg-purple-500 rounded-full animate-bounce delay-300" />
-      </div>
-      <p className="text-sm opacity-70">Preparing your workspace…</p>
-    </div>
-  );
-}
+
 
   return (
-    <div className="h-screen w-screen flex overflow-hidden">
+    <div className="h-dvh w-full flex overflow-hidden">
 
       <Sidebar isOpen={sidebarOpen} onSelectChat={handleSelectChat} />
       
       {/* TOGGLE */}
       <button
-        onClick={() => setSidebarOpen(!sidebarOpen)}
+        aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(!sidebarOpen)}
         className={`fixed top-6 z-50 w-10 h-10 rounded-full flex items-center justify-center
         bg-white dark:bg-black/70 backdrop-blur border border-black/10 dark:border-white/10 transition-all duration-300
         ${sidebarOpen ? "left-[18rem]" : "left-4 md:left-[5.5rem]"}`}
@@ -413,11 +395,12 @@ if (checkingAuth) {
       
           
       <main
-  className={`relative flex-1 h-full transition-all duration-300
+  className={`relative flex flex-col min-w-0 flex-1 h-full transition-all duration-300
   ${templatesOpen ? "mr-[380px]" : ""}
   ${abData?.generating ? "pointer-events-none select-none" : ""}
 `}
 >
+    <WorkspaceStatus />
     {/* GLOBAL PROCESSING OVERLAY */}
 <AnimatePresence>
 {abData?.generating && (
@@ -492,14 +475,14 @@ if (checkingAuth) {
 
 
         {/* CHAT */}
-        <div className="relative z-10 pt-28 h-[calc(100vh-140px)] overflow-y-auto">
+        <div className="relative z-10 pt-28 flex-1 min-h-0 overflow-y-auto">
 
 
-          <div className="max-w-4xl mx-auto px-6 pb-[420px] space-y-6">
+          <div className="max-w-4xl mx-auto px-3 sm:px-6 pb-8 space-y-6">
             
             {!hasMessages && !abData && !abData?.generating && (
-  <div className="text-center mb-24">
-                <h1 className="text-5xl font-bold mb-4 whitespace-pre-line transition-all duration-500">
+  <div className="text-center mb-8">
+                <h1 className="text-3xl sm:text-5xl font-bold mb-4 whitespace-pre-line transition-all duration-500">
   {advancedMode ? (
     <span className="advanced-text">{typedText}</span>
   ) : (
@@ -528,7 +511,7 @@ if (checkingAuth) {
         }`}
       >
                   <div
-                    className={`max-w-3xl px-6 py-4 rounded-2xl backdrop-blur-xl border
+                    className={`max-w-full sm:max-w-3xl min-w-0 break-words px-3 sm:px-6 py-4 rounded-2xl backdrop-blur-xl border
                     ${
                       isUser
                         ? "bg-purple-600 text-white border-purple-500/40"
@@ -598,7 +581,7 @@ if (checkingAuth) {
     {msg.editedAt ? (
       <div className="whitespace-pre-wrap leading-relaxed" dangerouslySetInnerHTML={{ __html: safeEditorHtml(msg.content) }} />
     ) : (
-      <div className="whitespace-pre-wrap leading-relaxed">{msg.content || ""}</div>
+      <div className="whitespace-pre-wrap break-words leading-relaxed" role={msg.meta?.failed ? "status" : undefined}>{msg.content || ""}</div>
     )}
     {msg.meta?.provider && (
       <p className="mt-3 text-xs text-purple-600 dark:text-purple-300">
@@ -607,7 +590,7 @@ if (checkingAuth) {
     )}
 
     {/* analytics only after writing finished */}
-    {!msg.content.endsWith("▌") && (
+    {!msg.meta?.failed && !msg.meta?.cancelled && !msg.content.endsWith("▌") && (
       <div className="flex gap-4 text-xs opacity-70 mt-3">
         <span>{getWordCount(msg.content || "")} words</span>
 <span>
@@ -623,7 +606,7 @@ if (checkingAuth) {
                   </div>
 
                   {/* ACTIONS */}
-                  {msg.content && (
+                  {msg.content && !msg.meta?.failed && !msg.meta?.cancelled && (
                     <div className="mt-2 flex gap-4 text-xs opacity-70">
                       <button
                         onClick={() => handleCopy(msg.content, index)}
@@ -707,7 +690,7 @@ if (checkingAuth) {
           </div>
         </div>
         {batchMode && (
-  <div className="max-w-4xl mx-auto px-6 pb-[420px] space-y-6">
+  <div className="max-w-4xl mx-auto px-3 sm:px-6 pb-8 space-y-6">
     <div className="p-6 rounded-2xl bg-white dark:bg-black/70 border">
       <h2 className="text-lg font-semibold mb-4">
         Batch Content Generation
@@ -853,20 +836,18 @@ if (checkingAuth) {
         {/* INPUT */}
         <div
   className={`
-    fixed bottom-0 z-50
-    transition-all duration-300 ease-out
-    ${sidebarOpen ? "left-72" : "left-20"}
-${templatesOpen ? "right-[380px]" : "right-0"}
+    relative z-40 shrink-0 max-h-[60dvh] overflow-y-auto
   `}
 >
 
 
-          <div className="max-w-4xl mx-auto px-6 pb-6 space-y-4">
+          <div className="max-w-4xl mx-auto px-2 sm:px-6 pb-3 sm:pb-6 space-y-3">
             {!selectedType && <ContentCards onSelect={setSelectedType} />}
 
             <div className="bg-gray-200 dark:bg-black/80 backdrop-blur-xl border border-black/10 dark:border-white/10 rounded-2xl">
               <PromptBox
                 disabled={!!abData}
+                advancedMode={advancedMode}
                 chatId={activeChatId}
   setActiveChatId={setActiveChatId}
   isNewSession={isNewSession}
@@ -881,39 +862,6 @@ onRemoveTemplate={() => setSelectedTemplate(null)}
                   setSelectedType(null);
                   setReuseParams(null);
                 }}
-                onOpenVariations={async (data) => {
-  setShowVariations(true);
-  setVariations([]);
-  setBasePromptForVariations(data);
-
-  const result = await generateContent({
-    chatId: null,
-    type: selectedType,
-    topic: data.prompt,
-    tone: data.tone,
-    audience: data.audience,
-    keywords: data.keywords,
-    length: data.length,
-    model: data.model,
-    variationMode: true,
-  });
-
-  const parts =
-    typeof result?.content === "string"
-      ? result.content
-          .split(/===\s*VARIATION\s*[A-Z]\s*===/i)
-          .map(v => v.trim())
-          .filter(v => v.length > 50)
-      : [];
-
-  setVariations(
-    parts.length
-      ? parts
-      : ["No structured variations returned. Try again."]
-  );
-}}
-
-
                 onSubmit={(userText, params) => {
   // ⭐ GENERAL MODE (each line is its own message)
   if (params?.type && params.type !== selectedType && selectedType === "General") {
@@ -947,63 +895,22 @@ onRemoveTemplate={() => setSelectedTemplate(null)}
   ]);
 }}
 
-                onResult={async (aiText, returnedChatId, generationMeta) => {
-
-  if (!activeChatId && returnedChatId) {
-    setActiveChatId(returnedChatId);
-    setIsNewSession(false);
-  }
-
-  let assistantIndex = -1;
-
-  // Keep loader visible first
-  await new Promise(r => setTimeout(r, 400)); // natural pause
-
-  setMessages(prev => {
-    const updated = [...prev];
-    for (let i = updated.length - 1; i >= 0; i--) {
-      if (updated[i].role === "assistant" && updated[i].content === "") {
-        assistantIndex = i;
-        break;
-      }
-    }
-    return updated;
-  });
-
-  // 🔥 NOW WRITING STARTS
-  setIsStreaming(true);
-
-  await streamText({
-    text: aiText,
-    speed: 14,
-    onUpdate: (partial) => {
-      setMessages(prev => {
-        const updated = [...prev];
-        if (assistantIndex !== -1 && updated[assistantIndex]) {
-          updated[assistantIndex].content = partial + "▌";
-        }
-        return updated;
-      });
-    },
-  });
-
-  // finalize
-  setMessages(prev => {
-    const updated = [...prev];
-    if (assistantIndex !== -1 && updated[assistantIndex]) {
-      updated[assistantIndex].content = aiText;
-      updated[assistantIndex].meta = generationMeta || null;
-    }
-    return updated;
-  });
-
-  setIsStreaming(false);
-
-  if (!generationMeta?.failed) {
-    setShowSuccessToast(true);
-    setTimeout(() => setShowSuccessToast(false), 2500);
-  }
-}}
+                onResult={(aiText, returnedChatId, generationMeta) => {
+                  if (!aiText?.trim()) return;
+                  setMessages(prev => {
+                    const updated = [...prev];
+                    const index = updated.findLastIndex(msg => msg.role === "assistant" && !msg.content);
+                    if (index === -1) return prev;
+                    const saved = returnedChatId && !generationMeta?.failed ? getChatById(returnedChatId)?.messages?.at(-1) : null;
+                    const message = { role: "assistant", content: aiText, meta: generationMeta, id: saved?.messageId };
+                    updated[index] = message;
+                    return updated;
+                  });
+                  if (!generationMeta?.failed && !generationMeta?.cancelled) {
+                    setShowSuccessToast(true);
+                    setTimeout(() => setShowSuccessToast(false), 2500);
+                  }
+                }}
 
 
 

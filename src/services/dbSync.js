@@ -1,105 +1,59 @@
-const API_URL = "/api";
-
-// Mock userId or get from logged in user.
-// Currently user is logged in via 'user' in localStorage.
-export const getUserId = () => {
-    try {
-        const user = JSON.parse(localStorage.getItem("user"));
-        return user?.email || "default_user";
-    } catch {
-        return "default_user";
-    }
+import { getWorkspaceSession, pendingEntries, getSyncedRevision, acknowledgeChange, applyServerValue, setWorkspaceSession } from "./workspaceStorage.js";
+let state="local", timer=null, busy=false, initialized=false, currentId=null;
+const listeners=new Set();
+function setState(next){state=next;for(const fn of listeners)fn(next)}
+export const getSyncState=()=>state;
+export function subscribeSync(fn){listeners.add(fn);return()=>listeners.delete(fn)}
+function accountId(){const s=getWorkspaceSession();return s.mode==="account"?s.user.id:null}
+function expired(){setState("offline");setWorkspaceSession({mode:"anonymous",user:null})}
+async function sendPending(id) {
+  for(const [key,entry] of pendingEntries(id)) {
+    if(accountId()!==id)return;
+    const value=entry.value;
+    let payload=value;
+    try{payload=JSON.parse(value)}catch{}
+    const r=await fetch("/api/db/save",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({key,value:payload,expected_revision:getSyncedRevision(id,key)}),signal:AbortSignal.timeout(15000)});
+    if(r.status===401){expired();return;}
+    if(r.status===409){setState("conflict");return;}
+    if(!r.ok)throw new Error("Cloud save unavailable");
+    const b=await r.json();
+    if(!Number.isInteger(b.revision))throw new Error("Missing server revision");
+    acknowledgeChange(id,key,entry.token,b.revision);
+  }
+  if(accountId()===id)setState(pendingEntries(id).length?"pending":"synced");
 }
-
-let isSyncing = false;
-
-// Pull all data into localStorage
-export const loadDataFromDatabase = async () => {
-    const userId = getUserId();
-    if (!userId || userId === "default_user") return;
-    
-    try {
-        const res = await fetch(`${API_URL}/db/load?user_id=${userId}`);
-        const json = await res.json();
-        
-        if (json.success && json.data) {
-            isSyncing = true; // prevent infinite loop with hooked setItem
-            Object.entries(json.data).forEach(([key, value]) => {
-                const valueStr = typeof value === 'string' ? value : JSON.stringify(value);
-                localStorage.setItem(key, valueStr);
-            });
-            isSyncing = false;
-        }
-    } catch (e) {
-        console.error("Failed to load from DB", e);
-        isSyncing = false;
+export async function syncWorkspace({pull=true}={}) {
+  const id=accountId();
+  if(!id){setState("local");return;}
+  if(busy){scheduleSync();return;}
+  busy=true;setState("syncing");
+  try {
+    if(pull){
+      const res=await fetch("/api/db/load",{credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(15000)});
+      if(res.status===401){expired();return;}
+      if(!res.ok)throw new Error("Cloud sync unavailable");
+      const b=await res.json();
+      if(accountId()!==id)return;
+      for(const [key,value] of Object.entries(b.data||{})) applyServerValue(id,key,value,Number(b.revisions?.[key]||0));
+      window.dispatchEvent(new Event("database-sync-complete"));
     }
+    await sendPending(id);
+  }catch{if(accountId()===id)setState("offline")}
+  finally{busy=false}
 }
-
-// Push to database
-export const saveToDatabase = async (key, value) => {
-    if (isSyncing) return;
-    const userId = getUserId();
-    if (!userId || userId === "default_user") return;
-    
-    try {
-        // Only sync meaningful application keys, avoiding 'user' to prevent infinite loop or isLoggedIn token
-        const syncKeys = [
-            "creator_chat_history", 
-            "userProfile", 
-            "ai_feedback", 
-            "template_library", 
-            "theme", 
-            "advancedMode"
-        ];
-        
-        // checking dynamic keys like ai_usage_2024
-        if (!syncKeys.includes(key) && !key.startsWith("ai_usage_")) {
-            return;
-        }
-
-        await fetch(`${API_URL}/db/save`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                user_id: userId,
-                key: key,
-                value: value
-            })
-        });
-    } catch (e) {
-        console.error("Failed to sync to DB", e);
-    }
+function scheduleSync(){
+  clearTimeout(timer);
+  if(!accountId())return;
+  setState("pending");
+  timer=setTimeout(()=>syncWorkspace({pull:false}),800);
 }
-
-// Monkey patch localStorage to listen to sets
-export const initDatabaseSync = () => {
-    const originalSetItem = localStorage.setItem;
-    
-    localStorage.setItem = function(key, value) {
-        originalSetItem.apply(this, arguments);
-        
-        // Async save so we don't block the UI
-        try {
-            let parsedValue = value;
-            try {
-                parsedValue = JSON.parse(value);
-            } catch (e) {}
-            
-            saveToDatabase(key, parsedValue);
-        } catch (e) {
-            console.error("DB Sync error", e);
-        }
-    };
-    
-    // Perform initial pull from the database
-    // We delay slightly to ensure React has mounted
-    setTimeout(() => {
-        loadDataFromDatabase().then(() => {
-            // Dispatch storage event to trigger React components listening to storage
-            window.dispatchEvent(new Event('storage'));
-            // Optionally, we can trigger a custom event
-            window.dispatchEvent(new CustomEvent('database-sync-complete'));
-        });
-    }, 500);
+export function initDatabaseSync(){
+  if(initialized)return;initialized=true;
+  window.addEventListener("workspace-storage-change",scheduleSync);
+  window.addEventListener("online",()=>syncWorkspace());
+  window.addEventListener("focus",()=>{if(accountId())syncWorkspace()});
+  window.addEventListener("workspace-auth-changed",()=>{
+    const id=accountId();
+    if(id!==currentId){clearTimeout(timer);currentId=id;if(id)syncWorkspace();else setState("local")}
+  });
 }

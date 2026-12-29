@@ -1,3 +1,5 @@
+import { signOut } from "../../services/authService";
+import { workspaceStorage } from "../../services/workspaceStorage.js";
 import { LogOut, User, LayoutDashboard } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useState, useEffect } from "react";
@@ -7,7 +9,7 @@ export default function UserMenu({ isOpen }) {
   const [user, setUser] = useState({ username: "Guest", email: "" });
 
   useEffect(() => {
-    const savedUser = localStorage.getItem("user");
+    const savedUser = workspaceStorage.getItem("user");
     if (savedUser) {
       setUser(JSON.parse(savedUser));
     }
@@ -66,6 +68,7 @@ export default function UserMenu({ isOpen }) {
 
         {/* Sign Out */}
         <button
+          onClick={async()=>{try{await signOut();navigate("/")}catch(err){window.alert(err.message)}}}
           className="w-full flex items-center gap-2 px-4 py-2 text-sm hover:bg-red-500 hover:text-white"
         >
           <LogOut size={14} />

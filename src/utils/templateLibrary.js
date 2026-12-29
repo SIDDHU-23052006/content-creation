@@ -1,10 +1,11 @@
+import { workspaceStorage } from "../services/workspaceStorage.js";
 /* ------------- LOCAL TEMPLATE STORAGE ------------- */
 
 const STORAGE_KEY = "user_templates";
 
 /* get templates */
 export function getTemplates(type) {
-  const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+  const stored = JSON.parse(workspaceStorage.getItem(STORAGE_KEY) || "{}");
 
   if (!stored[type]) return [];
 
@@ -25,7 +26,7 @@ export function getTemplates(type) {
 
 /* save template */
 export function saveTemplate(type, templateText) {
-  const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+  const stored = JSON.parse(workspaceStorage.getItem(STORAGE_KEY) || "{}");
 
   if (!stored[type]) stored[type] = [];
 
@@ -37,7 +38,7 @@ export function saveTemplate(type, templateText) {
 
   stored[type].unshift(templateObject);
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+  workspaceStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
 }
 
 function extractTitle(text) {

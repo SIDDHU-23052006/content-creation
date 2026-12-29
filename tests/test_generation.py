@@ -1,5 +1,8 @@
 import os
 import unittest
+import tempfile
+from pathlib import Path
+from auth_storage import AuthStore
 from unittest.mock import patch
 import generation
 import app as application
@@ -7,7 +10,17 @@ import app as application
 class GenerationTests(unittest.TestCase):
     def setUp(self):
         generation._local_counts.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        store = AuthStore(database_path=str(Path(self.tmp.name) / "test.sqlite"))
+        store.initialize()
+        self.patch = patch.multiple(application, STORE=store, STORE_INITIALIZED=True,
+                                    MONGO_CONFIGURED=False, USE_MONGO=False)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
         self.client = application.app.test_client()
+        res = self.client.post("/api/auth/signup", json={"username":"Test","email":"test@example.com","password":"example8password"})
+        self.assertEqual(res.status_code, 201)
 
     def test_rejects_bad_requests_and_origins(self):
         self.assertEqual(self.client.post("/api/generate", json={"model": "bad", "prompt": "x"}).status_code, 400)
