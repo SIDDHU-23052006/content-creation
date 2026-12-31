@@ -1,4 +1,5 @@
 import { signOut } from "../../services/authService";
+import { getLegacyBackup, importDraftBackup } from "../../services/workspaceStorage";
 import { workspaceStorage } from "../../services/workspaceStorage.js";
 import {
   Search,
@@ -85,14 +86,14 @@ useEffect(() => {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
-  useEffect(()=>{
- const refresh=()=>setHistory(getHistory());
- window.addEventListener("workspace-local-change",refresh);
- window.addEventListener("database-sync-complete",refresh);
- window.addEventListener("storage",refresh);
- refresh();
- return()=>{window.removeEventListener("workspace-local-change",refresh);window.removeEventListener("database-sync-complete",refresh);window.removeEventListener("storage",refresh);};
-},[]);
+  useEffect(() => {
+    const refresh = () => setHistory(getHistory());
+    refresh();
+    window.addEventListener("workspace-local-change", refresh);
+    window.addEventListener("database-sync-complete", refresh);
+    window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener("workspace-local-change", refresh); window.removeEventListener("database-sync-complete", refresh); window.removeEventListener("storage", refresh); };
+  }, []);
 
   /* ================= SEARCH OVERLAY OUTSIDE CLICK ================= */
 const handleSearchOverlayClick = (e) => {
@@ -430,6 +431,11 @@ useEffect(() => {
                 onClick={() => navigate("/dashboard")}
               />
 
+              {Object.keys(getLegacyBackup()).length > 0 && <DropdownItem icon={Download} label="Recover old local drafts" onClick={() => {
+                if (window.confirm("Import old drafts from this browser into your current account? Existing drafts will be kept.")) {
+                  try { importDraftBackup(getLegacyBackup()); setHistory(getHistory()); } catch (err) { window.alert(err.message); }
+                }
+              }} />}
               <DropdownItem
   icon={LogOut}
   label="Sign Out"

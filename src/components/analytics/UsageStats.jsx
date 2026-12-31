@@ -1,4 +1,3 @@
-import AnimatedMetric, { MetricBar } from "./AnimatedMetric";
 export default function UsageStats({ metrics }) {
   const stats = { total: metrics.total, byType: metrics.byType };
 
@@ -7,12 +6,12 @@ export default function UsageStats({ metrics }) {
       className="bg-white/80 dark:bg-black/60 backdrop-blur-xl
       border border-black/10 dark:border-white/10
       rounded-2xl p-6 shadow-xl
-      motion-safe:transition-all duration-300 motion-safe:hover:-translate-y-1 hover:shadow-2xl"
+      transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl"
     >
       <h2 className="text-lg font-semibold mb-4">Usage Analytics</h2>
 
       <p className="text-sm mb-4 opacity-80">
-        Total Generations: <b><AnimatedMetric value={stats.total}/></b>
+        Total Generations: <b>{stats.total}</b>
       </p>
 
       {Object.keys(stats.byType).length === 0 && (
@@ -33,10 +32,11 @@ export default function UsageStats({ metrics }) {
               </div>
 
               <div className="h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                <MetricBar label={`${type} share`} value={percentage}
+                <div
                   className="h-2 rounded-full
                   bg-gradient-to-r from-purple-500 to-pink-500
-                  "
+                  transition-all duration-700 ease-out"
+                  style={{ width: `${percentage}%` }}
                 />
               </div>
             </div>

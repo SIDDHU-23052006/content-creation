@@ -10,10 +10,7 @@ let bootstrapPromise;
 export function bootstrapAuth() {
   if (!bootstrapPromise)bootstrapPromise=(async()=>{
     removeLegacyPassword();
-    if (sessionStorage.getItem("ic:demo-active")==="1") {
-      beginGuestWorkspace();
-      return getWorkspaceSession();
-    }
+    sessionStorage.removeItem("ic:demo-active");
     try {
       const {user}=await requestAuth("/api/auth/me");
       if (user?.id && user?.username) setWorkspaceSession({mode:"account",user});
